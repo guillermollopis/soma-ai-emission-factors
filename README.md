@@ -8,7 +8,7 @@
 
 SOMA AI Emission Factors (SAEF) is a versioned dataset of estimated carbon and water factors for AI inference, by model class and by region, built for Scope 3 Category 1 reporting under the GHG Protocol and CSRD. It covers 210 countries and economies, 27 US eGRID subregions and 143 AWS, Azure and Google Cloud regions. Every factor traces to a file and a source, and the calculator returns the file, line and column behind each number. Published by [SOMA AI](https://somaai.earth), Barcelona, under a non-commercial licence, see the Licence section. The method is published in Sustainable Production and Consumption 70 (2026) 320-347, https://doi.org/10.1016/j.spc.2026.11.003 (free preprint arXiv 2606.10660).
 
-This repository holds the v3.5.0 tables (lifecycle boundary; text factor values dated 2026-10-02 and identical to v3.2.0 and v3.3.0; v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
+This repository holds the v3.6.0 tables (lifecycle boundary; text per-token factor values dated 2026-10-02 and identical to v3.2.0 and v3.3.0; v3.6.0 changes only the Tier 2b reasoning multiplier of the full deposit, from 25 to 3, which the Python package does not use; v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
 
 ## How can I measure the environmental impact of the AI I use?
 
@@ -59,7 +59,7 @@ SAEF estimates 0.15 to 0.94 mL for a mid-size chat exchange, depending on the cl
 
 ### How do I measure the carbon footprint of my own AI use, as one person?
 
-Count your messages, pick a model class and apply the grid of the region. With a mid-size model, a reasoning uplift and a US East grid, 20 chat messages a day for a year come to about 0.4 kg CO2e (band 0.2 to 1 kg), and about 0.1 kg on a Swedish grid. Coding agents, long documents and image or video generation add much more per request. A step-by-step answer is on [How can I measure the environmental impact of the AI I use?](https://somaai.earth/ai-footprint/answers/how-to-measure-environmental-impact-of-ai-you-use)
+Count your messages, pick a model class and apply the grid of the region. With a mid-size model, a reasoning uplift and a US East grid, 20 chat messages a day for a year come to about 0.27 kg CO2e (band 0.14 to 0.63 kg), and about 0.07 kg on a Swedish grid. Coding agents, long documents and image or video generation add much more per request. A step-by-step answer is on [How can I measure the environmental impact of the AI I use?](https://somaai.earth/ai-footprint/answers/how-to-measure-environmental-impact-of-ai-you-use)
 
 ### Which AI model has the lowest footprint?
 
@@ -445,7 +445,7 @@ saef modality --model dall-e-3 --unit images --count 100 --region eu-west-1
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.5.0},
+  version      = {v3.6.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.10.0 (dataset SAEF v3.6.0, release date to be set)
+
+- Dataset v3.6.0 changes one value in the full deposit: the Tier 2b reasoning token multiplier is now 3 (range 2 to 7), measured on open reasoning traces, where it was an author assumption of 25 (range 10 to 50). This changes Tier 2b seat estimates, for example 20 chat messages a day for a year with a mid-size model on a US East grid fall from about 0.4 to about 0.27 kg CO2e.
+- The Python and JavaScript packages do not expose Tier 2b, so no estimate they return changes. Every factor, constant, grid row, cloud region and modality value is identical to 3.9.0.
+- `model_class_mapping.csv`: the notes of the o1, o3 and o3-mini rows quote the new multiplier, so the o-series class-proxy warning text changes. `saef.DATASET_VERSION` and `factorVersion` read 3.6.0.
+
 ## 3.9.0 (dataset SAEF v3.5.0, 2026-11-27, DOI 10.5281/zenodo.24596349)
 
 - New model types. `modality_factors.csv` grows to 101 rows with text-to-speech, realtime voice (turn-based with a token path and a per-minute fallback, and full-duplex per active minute) and video per second with resolution tiers. Same chain, lifecycle rule and training exclusion as 3.8.0.

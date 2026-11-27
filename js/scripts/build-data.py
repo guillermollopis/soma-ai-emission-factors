@@ -40,13 +40,14 @@ for q in ("gpu_wh", "server_wh", "facility_wh", "embodied_g_co2e", "construction
     modality_cols += [f"{q}_{k}" for k in ("central", "low", "high")]
 modality_cols += ["facility_wh_high_case", "embodied_g_co2e_high_case", "construction_g_co2e_high_case"]
 
-version = "3.5.0"
+version = "3.6.0"
 init = (src / "_core.py").read_text(encoding="utf-8")
 assert f'DATASET_VERSION = "{version}"' in init
 
 out = {
     "datasetVersion": version,
     "datasetDoi": "10.5281/zenodo.20443585",
+    # TODO on publish: the v3.6.0 version DOI (this is still the v3.5.0 one)
     "datasetVersionDoi": "10.5281/zenodo.24596349",
     "paperDoi": "10.1016/j.spc.2026.11.003",
     "constants": pick(rows("token_basis_constants.csv"), ["constant", "central"]),
