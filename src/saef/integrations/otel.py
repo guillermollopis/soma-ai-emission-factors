@@ -1,7 +1,8 @@
 """OpenTelemetry span exporter that adds SAEF carbon, energy and water estimates to GenAI spans.
 
 Works with any instrumentation that writes the GenAI token attributes (OpenLIT, OpenLLMetry, the opentelemetry-python
-contrib GenAI instrumentations, the Langfuse SDK). Wrap the exporter you already use:
+contrib GenAI instrumentations), wherever the spans go (Langfuse, OpenLIT, any OTLP backend). Wrap the exporter you
+already use:
 
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
