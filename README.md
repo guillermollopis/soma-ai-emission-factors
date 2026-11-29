@@ -235,6 +235,114 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
+Observability tools: OpenTelemetry (OpenLIT, OpenLLMetry), Langfuse and Helicone. These put CO2e, energy and water next to the token and cost fields your observability tool already shows. Every per-call record from the integrations now also has `energy_kwh` (facility electricity, including cooling and overhead) and `totals()` sums it. The numbers are estimates from published benchmarks and grid data, never measurements, and each one is labelled as such.
+
+OpenTelemetry, installed with `pip install "saef[otel]"`. `SaefSpanExporter` wraps the span exporter you already use and works with any instrumentation that writes the GenAI token attributes: OpenLIT, OpenLLMetry (Traceloop), the `opentelemetry-instrumentation-openai-v2` family, or spans you send to Langfuse's OTel endpoint. A finished span cannot be changed in `SpanProcessor.on_end`, so the exporter copies each span that carries a model and token usage, adds the attributes below, and passes the copy on. Other spans pass through unchanged. This example keeps the spans in memory so it runs offline. In production you wrap `OTLPSpanExporter()` and use a `BatchSpanProcessor`.
+
+```python
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from saef.integrations.otel import SaefSpanExporter
+
+memory = InMemorySpanExporter()  # in production: OTLPSpanExporter() or your current exporter
+exporter = SaefSpanExporter(memory, region="eu-west-1")
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(exporter))
+tracer = provider.get_tracer("demo")
+
+# What OpenLIT, OpenLLMetry or opentelemetry-instrumentation-openai-v2 record for one chat call
+with tracer.start_as_current_span("chat gpt-4o", attributes={
+    "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o",
+    "gen_ai.usage.input_tokens": 1200, "gen_ai.usage.output_tokens": 300, "gen_ai.usage.cache_read.input_tokens": 800,
+}):
+    pass
+
+span, = memory.get_finished_spans()
+for k, v in span.attributes.items():
+    if k.startswith("saef."):
+        print(k, f"{v:.3e}" if isinstance(v, float) else v)
+```
+
+```text
+saef.co2e_g 2.894e-02
+saef.co2e_g_high 4.433e-02
+saef.energy_kwh 8.097e-05
+saef.water_l 1.204e-04
+saef.region eu-west-1
+saef.model_class B
+saef.version 3.6.0
+saef.estimated True
+```
+
+What is read: `gen_ai.response.model`, then `gen_ai.request.model`; `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, or the older `gen_ai.usage.prompt_tokens` and `gen_ai.usage.completion_tokens` that older instrumentation versions write; `gen_ai.usage.cache_read.input_tokens` (or the underscore form `gen_ai.usage.cache_read_input_tokens`). The conventions count cached tokens inside the input total, so cache reads are subtracted from it to get the cache credit. OpenLIT's Anthropic instrumentation passes Anthropic's own input count through, which excludes the cache, so for those spans cache reads are added instead, and cache writes (`gen_ai.usage.cache_creation.input_tokens` or `cache_write`) count as ordinary input. Pass `input_includes_cache=` a function of the span to override the rule. A span's own `cloud.region` is used when SAEF knows it, with the cloud taken from `gen_ai.provider.name` (for example `aws.bedrock`). The resource's `cloud.region` is not used, because it says where your service runs, not where the model runs.
+
+| attribute | type | meaning |
+|---|---|---|
+| `saef.co2e_g` | double | central estimate, grams CO2e, location-based |
+| `saef.co2e_g_high` | double | conservative high case, grams CO2e |
+| `saef.energy_kwh` | double | facility electricity, kWh |
+| `saef.water_l` | double | water consumption, litres (absent where the region has no water factor) |
+| `saef.region` | string | region whose grid was applied |
+| `saef.model_class` | string | SAEF model class (A, B, C, or a modality class) |
+| `saef.version` | string | SAEF dataset version |
+| `saef.estimated` | boolean | always `true`: an estimate, not a measurement |
+
+The names sit in a vendor namespace because OpenTelemetry has no energy or carbon attribute for GenAI yet. If one is adopted, `saef.energy_kwh` and `saef.co2e_g` map to it with a unit conversion (energy in joules is kWh times 3.6e6). Spans that already carry `saef.co2e_g` are not estimated again. If your instrumentations put usage on both a parent and a child span, both are counted.
+
+Langfuse, installed with `pip install "saef[langfuse]"` (Langfuse Python SDK v3 or later). `SaefLangfuse` creates the numeric scores `saef_co2e_g`, `saef_co2e_g_high`, `saef_energy_kwh` and `saef_water_l` with `create_score` on a given `trace_id` (and optionally `observation_id`), or with `score_current_span` on the active observation when no trace id is passed. Each score has a comment and metadata saying it is an estimate, with the region, model class and dataset version. Scores can be charted and filtered in Langfuse, which plain span attributes sent over OTel cannot (Langfuse stores unmapped attributes under `metadata.attributes`). The client defaults to `langfuse.get_client()`. This example passes a stand-in client so it runs offline.
+
+```python
+from types import SimpleNamespace
+from saef.integrations.langfuse import SaefLangfuse
+
+
+class PrintClient:  # stands in for langfuse.get_client() so the example runs offline
+    def create_score(self, **kw):
+        print(kw["name"], f"{kw['value']:.3e}", kw["trace_id"], kw["data_type"])
+
+
+saef_lf = SaefLangfuse(client=PrintClient(), region="eu-west-1")
+resp = SimpleNamespace(model="gpt-4o", usage=SimpleNamespace(prompt_tokens=1200, completion_tokens=300, prompt_tokens_details=SimpleNamespace(cached_tokens=800)))
+saef_lf.score_response(resp, trace_id="0af7651916cd43dd8448eb211c80319c")
+```
+
+```text
+saef_co2e_g 2.894e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g_high 4.433e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_energy_kwh 8.097e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_water_l 1.204e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
+```
+
+With a real client, call `saef_lf.score_response(resp)` inside `with get_client().start_as_current_observation(as_type="generation", ...)` to score that generation, or `saef_lf.score(model, input_tokens, output_tokens, cached_input_tokens, trace_id=...)` from token counts.
+
+Helicone, with no extra install (standard library only). `Helicone-Property-*` headers are sent with the request, before the token counts exist, so `SaefHelicone` adds the estimate afterwards through Helicone's REST API: one `PUT /v1/request/{id}/property` per figure. Helicone stores property values as strings, so the numbers are sent as text. With `scores=True` it also posts `saef_co2e_ug`, `saef_energy_uwh` and `saef_water_ul` to `POST /v1/request/{id}/score`, in micro units because Helicone accepts integer scores only. The request id is the `helicone-id` response header, which `request_id_from_headers` reads. The API key comes from `api_key=` or `HELICONE_API_KEY`, and `base_url=saef.integrations.helicone.EU` selects the EU API. HTTP errors are raised. If Helicone has not logged the request yet when you call it, retry after a short wait. This example replaces the HTTP call with a print so it runs offline.
+
+```python
+from saef.integrations.helicone import SaefHelicone
+
+
+def show(method, url, body, api_key, timeout):  # the default sends the request with urllib
+    print(method, url.split("/v1/")[1], body)
+
+
+saef_hc = SaefHelicone(api_key="sk-helicone-...", region="eu-west-1", send=show)
+saef_hc.record("8f1c2a5e-0000-4000-8000-000000000000", "gpt-4o", 400, 300, cached_input_tokens=800)
+```
+
+```text
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.028941052371172518'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04433480293129201'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.097023931477064e-05'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012040985110709485'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.6.0'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_estimated', 'value': 'true'}
+```
+
+With the OpenAI client pointed at the Helicone gateway, `raw = client.chat.completions.with_raw_response.create(...)` gives both parts: `saef_hc.record_response(raw.parse(), request_id_from_headers(raw.headers))`.
+
 All figures are estimates from token counts, not measurements.
 
 Response objects, with no extra install and no SDK import. `estimate_from_response` reads OpenAI Chat Completions, OpenAI Responses and Anthropic Messages objects, or the same shapes as dicts. Cache reads get the cache credit and cache writes count as ordinary input.

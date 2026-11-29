@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- New `saef.integrations.otel.SaefSpanExporter`, a span exporter that wraps the one you already use and adds `saef.co2e_g`, `saef.co2e_g_high`, `saef.energy_kwh`, `saef.water_l`, `saef.region`, `saef.model_class`, `saef.version` and `saef.estimated` to every GenAI span with a model and token usage. It reads the GenAI semantic conventions (`gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `gen_ai.response.model`, `gen_ai.request.model`), the older `prompt_tokens`/`completion_tokens` names, and a span's own `cloud.region`, so it works with OpenLIT, OpenLLMetry, the opentelemetry-python-contrib GenAI instrumentations and Langfuse's OTel endpoint. A finished span is read-only, so spans are copied with the attributes added on export. New optional extra `otel`.
+- New `saef.integrations.langfuse.SaefLangfuse`, which attaches the estimate to a Langfuse trace or observation as the numeric scores `saef_co2e_g`, `saef_co2e_g_high`, `saef_energy_kwh` and `saef_water_l` (Langfuse Python SDK v3 or later, imported lazily). New optional extra `langfuse`.
+- New `saef.integrations.helicone.SaefHelicone`, which adds the estimate to a logged Helicone request after the response, as string properties through `PUT /v1/request/{id}/property` and, with `scores=True`, as integer scores in micro units through `POST /v1/request/{id}/score`. Standard library only.
+- Every per-call record from the integrations now has `energy_kwh` (facility electricity), and `totals()` adds `energy_kwh`.
+- A per-call region that SAEF does not know now falls back to the configured region without the per-call cloud provider.
+- Dataset unchanged, still v3.6.0.
+
 ## 3.10.0 (dataset SAEF v3.6.0, 2026-11-29, DOI 10.5281/zenodo.24653736)
 
 - Dataset v3.6.0 changes one value in the full deposit: the Tier 2b reasoning token multiplier is now 3 (range 2 to 7), measured on open reasoning traces, where it was an author assumption of 25 (range 10 to 50). This changes Tier 2b seat estimates, for example 20 chat messages a day for a year with a mid-size model on a US East grid fall from about 0.4 to about 0.27 kg CO2e.

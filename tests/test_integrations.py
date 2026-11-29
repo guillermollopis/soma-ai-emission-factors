@@ -496,3 +496,217 @@ def test_haystack_in_pipeline():
     d = direct(model="gpt-4o", region="eu-west-1", input_tokens=50, output_tokens=10)
     assert res["saef"]["saef"][0]["kg_co2e"] == d.kg_co2e
     assert pipe.get_component("saef").totals()["calls"] == 1
+
+
+def test_tracker_energy_kwh():
+    t = Tracker(region="eu-west-1")
+    a = t.record("gpt-4o", 1000, 200)
+    e = direct(model="gpt-4o", region="eu-west-1", input_tokens=1000, output_tokens=200)
+    assert a["energy_kwh"] == pytest.approx(e.terms_kg_co2e["electricity"] / e.grid_kg_co2e_per_kwh)
+    m = t.record("text-embedding-3-small", 1000, 0)
+    assert m["energy_kwh"] == pytest.approx(saef.estimate(model="text-embedding-3-small", region="eu-west-1", input_tokens=1000, output_tokens=0).energy_wh / 1000)
+    assert t.totals()["energy_kwh"] == pytest.approx(a["energy_kwh"] + m["energy_kwh"])
+
+
+def _otel(exporter_kwargs=None):
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from saef.integrations.otel import SaefSpanExporter
+
+    mem = InMemorySpanExporter()
+    exp = SaefSpanExporter(mem, **(exporter_kwargs or {}))
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exp))
+    return provider.get_tracer("test"), exp, mem
+
+
+def test_otel_exporter_enriches_current_semconv_span(tmp_path):
+    log = tmp_path / "saef.jsonl"
+    tracer, exp, mem = _otel({"region": "eu-west-1", "log_path": str(log)})
+    with tracer.start_as_current_span("chat gpt-4o", attributes={
+        "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai",
+        "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o-2024-08-06",
+        "gen_ai.usage.input_tokens": 1200, "gen_ai.usage.output_tokens": 300,
+        "gen_ai.usage.cache_read.input_tokens": 800,
+    }):
+        with tracer.start_as_current_span("tool call"):
+            pass
+    tool, chat = mem.get_finished_spans()
+    assert not any(k.startswith("saef.") for k in tool.attributes)
+    d = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    a = chat.attributes
+    assert a["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
+    assert a["saef.co2e_g_high"] == pytest.approx(d.kg_co2e_high_case * 1000)
+    assert a["saef.energy_kwh"] == pytest.approx(d.terms_kg_co2e["electricity"] / d.grid_kg_co2e_per_kwh)
+    assert a["saef.water_l"] == pytest.approx(d.water_ml / 1000)
+    assert a["saef.region"] == "eu-west-1" and a["saef.model_class"] == d.model_class
+    assert a["saef.version"] == saef.DATASET_VERSION and a["saef.estimated"] is True
+    assert a["gen_ai.usage.input_tokens"] == 1200 and chat.name == "chat gpt-4o"
+    assert chat.context.span_id == tool.parent.span_id
+    t = exp.totals()
+    assert t["calls"] == 1 and t["input_tokens"] == 400 and t["cached_input_tokens"] == 800
+    line = json.loads(log.read_text())
+    assert line["span_id"] == format(chat.context.span_id, "016x") and line["kg_co2e"] == pytest.approx(d.kg_co2e)
+
+
+def test_otel_exporter_legacy_names_span_region_and_skips():
+    tracer, exp, mem = _otel()
+    with tracer.start_as_current_span("openllmetry", attributes={
+        "gen_ai.system": "Anthropic", "gen_ai.request.model": "claude-sonnet-4-5",
+        "gen_ai.usage.prompt_tokens": 100, "gen_ai.usage.completion_tokens": 50,
+        "gen_ai.usage.cache_read_input_tokens": 40,
+    }):
+        pass
+    with tracer.start_as_current_span("bedrock", attributes={
+        "gen_ai.provider.name": "aws.bedrock", "gen_ai.request.model": "gpt-4o",
+        "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 50, "cloud.region": "eu-north-1",
+    }):
+        pass
+    with tracer.start_as_current_span("unknown region", attributes={
+        "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 50,
+        "cloud.region": "not-a-region",
+    }):
+        pass
+    for name, attrs in (("no usage", {"gen_ai.request.model": "gpt-4o"}),
+                        ("no model", {"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5}),
+                        ("out of scope", {"gen_ai.request.model": "gpt-4o-mini-audio-preview", "gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5}),
+                        ("already", {"gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5, "saef.co2e_g": 1.0})):
+        with tracer.start_as_current_span(name, attributes=attrs):
+            pass
+    legacy, bedrock, unknown, *rest = mem.get_finished_spans()
+    d = direct(model="claude-sonnet-4-5", region="global-average", input_tokens=60, cached_input_tokens=40, output_tokens=50)
+    assert legacy.attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
+    assert legacy.attributes["saef.region"] == "global-average"
+    assert bedrock.attributes["saef.region"] == "eu-north-1"
+    assert unknown.attributes["saef.region"] == "global-average"
+    assert [s.attributes.get("saef.co2e_g") for s in rest] == [None, None, None, 1.0]
+    assert exp.totals()["calls"] == 3 and exp.totals()["skipped_calls"] == 1
+
+
+def test_otel_enriched_span_encodes_as_otlp():
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.common")
+    from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+
+    tracer, exp, mem = _otel({"region": "eu-west-1"})
+    with tracer.start_as_current_span("chat", attributes={
+        "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 20,
+    }):
+        pass
+    span = encode_spans(mem.get_finished_spans()).resource_spans[0].scope_spans[0].spans[0]
+    keys = {kv.key: kv.value for kv in span.attributes}
+    assert keys["saef.co2e_g"].double_value > 0 and keys["saef.estimated"].bool_value is True
+    assert span.dropped_attributes_count == 0
+    exp.shutdown()
+
+
+class FakeLangfuse:
+    def __init__(self):
+        self.calls = []
+
+    def create_score(self, **kw):
+        self.calls.append(("create_score", kw))
+
+    def score_current_span(self, **kw):
+        self.calls.append(("score_current_span", kw))
+
+
+def test_langfuse_scores_trace_and_current_span(tmp_path):
+    from saef.integrations.langfuse import SaefLangfuse
+
+    fake = FakeLangfuse()
+    lf = SaefLangfuse(client=fake, region="eu-west-1", log_path=str(tmp_path / "saef.jsonl"))
+    rec = lf.score("gpt-4o", 400, 300, 800, trace_id="t1", observation_id="o1")
+    names = [kw["name"] for _, kw in fake.calls]
+    assert names == ["saef_co2e_g", "saef_co2e_g_high", "saef_energy_kwh", "saef_water_l"]
+    kw = fake.calls[0][1]
+    assert kw["trace_id"] == "t1" and kw["observation_id"] == "o1" and kw["data_type"] == "NUMERIC"
+    assert kw["value"] == pytest.approx(rec["kg_co2e"] * 1000)
+    assert "Estimate, not a measurement" in kw["comment"] and kw["metadata"]["region"] == "eu-west-1"
+    fake.calls.clear()
+    resp = NS(model="gpt-4o", usage=NS(prompt_tokens=1200, completion_tokens=300, prompt_tokens_details=NS(cached_tokens=800)))
+    rec2 = lf.score_response(resp)
+    assert rec2["kg_co2e"] == pytest.approx(rec["kg_co2e"])
+    assert {c for c, _ in fake.calls} == {"score_current_span"} and len(fake.calls) == 4
+    assert "trace_id" not in fake.calls[0][1]
+    fake.calls.clear()
+    assert lf.score("gpt-4o-mini-audio-preview", 10, 5, trace_id="t1") is None and fake.calls == []
+    assert lf.score("gpt-4o", 10, 5, region="global-average", trace_id="t1") is not None
+    assert "saef_water_l" not in [kw["name"] for _, kw in fake.calls]  # no water factor for the global average
+    assert lf.totals()["calls"] == 3 and lf.totals()["skipped_calls"] == 1
+
+
+def test_langfuse_calls_match_real_sdk_signatures():
+    langfuse = pytest.importorskip("langfuse")
+    import inspect
+    from saef.integrations.langfuse import SaefLangfuse
+
+    fake = FakeLangfuse()
+    SaefLangfuse(client=fake).score("gpt-4o", 100, 50, trace_id="t")
+    SaefLangfuse(client=fake).score("gpt-4o", 100, 50)
+    for method, kw in fake.calls:
+        inspect.signature(getattr(langfuse.Langfuse, method)).bind(None, **kw)
+
+
+def test_helicone_properties_and_scores(tmp_path):
+    from saef.integrations.helicone import EU, SaefHelicone, request_id_from_headers
+
+    sent = []
+    hc = SaefHelicone(api_key="sk-test", region="eu-west-1", base_url=EU, scores=True, log_path=str(tmp_path / "l.jsonl"),
+                      send=lambda *a: sent.append(a))
+    resp = {"model": "gpt-4o", "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "prompt_tokens_details": {"cached_tokens": 800}}}
+    rid = request_id_from_headers({"helicone-id": "abc-123"})
+    rec = hc.record_response(resp, rid)
+    props = {b["key"]: b["value"] for m, url, b, key, _ in sent if m == "PUT"}
+    assert all(url == f"{EU}/v1/request/abc-123/property" for m, url, *_ in sent if m == "PUT")
+    assert float(props["saef_co2e_g"]) == rec["kg_co2e"] * 1000 and all(isinstance(v, str) for v in props.values())
+    assert props["saef_region"] == "eu-west-1" and props["saef_estimated"] == "true" and "saef_water_l" in props
+    (m, url, body, key, _), = [s for s in sent if s[0] == "POST"]
+    assert url == f"{EU}/v1/request/abc-123/score" and key == "sk-test"
+    assert body["scores"]["saef_co2e_ug"] == round(rec["kg_co2e"] * 1e9)
+    assert all(isinstance(v, int) for v in body["scores"].values())
+    assert hc.totals()["calls"] == 1
+
+
+def test_helicone_defaults_and_errors(monkeypatch):
+    from saef.integrations.helicone import US, SaefHelicone
+
+    monkeypatch.delenv("HELICONE_API_KEY", raising=False)
+    sent = []
+    hc = SaefHelicone(send=lambda *a: sent.append(a))
+    with pytest.raises(ValueError):
+        hc.record("abc", "gpt-4o", 10, 5)
+    with pytest.raises(ValueError):
+        hc.record(None, "gpt-4o", 10, 5)
+    monkeypatch.setenv("HELICONE_API_KEY", "sk-env")
+    hc = SaefHelicone(send=lambda *a: sent.append(a))
+    assert hc.record("abc", "gpt-4o-mini-audio-preview", 10, 5) is None and sent == []
+    hc.record("abc", "gpt-4o", 10, 5)
+    assert sent and all(s[0] == "PUT" and s[1].startswith(US) and s[3] == "sk-env" for s in sent)
+
+
+def test_otel_input_exclusive_of_cache():
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from saef.integrations.otel import SaefSpanExporter, usage_from_attributes
+
+    attrs = {"gen_ai.request.model": "claude-sonnet-4-5", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 40,
+             "gen_ai.usage.cache_read.input_tokens": 300, "gen_ai.usage.cache_creation.input_tokens": 50}
+    assert usage_from_attributes(attrs) == ("claude-sonnet-4-5", 0, 100, 40)
+    assert usage_from_attributes(attrs, input_includes_cache=False) == ("claude-sonnet-4-5", 150, 300, 40)
+    mem = InMemorySpanExporter()
+    exp = SaefSpanExporter(mem)
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exp))
+    small = dict(attrs, **{"gen_ai.usage.input_tokens": 500})
+    with provider.get_tracer("openlit.otel.tracing").start_as_current_span("chat", attributes=dict(small, **{"gen_ai.provider.name": "anthropic"})):
+        pass
+    with provider.get_tracer("other").start_as_current_span("chat", attributes=small):
+        pass
+    with provider.get_tracer("other").start_as_current_span("chat", attributes=attrs):
+        pass
+    t = exp.totals()
+    assert t["input_tokens"] == 550 + 200 + 150 and t["cached_input_tokens"] == 300 + 300 + 300

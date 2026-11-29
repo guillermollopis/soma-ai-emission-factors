@@ -1,0 +1,173 @@
+"""OpenTelemetry span exporter that adds SAEF carbon, energy and water estimates to GenAI spans.
+
+Works with any instrumentation that writes the GenAI token attributes (OpenLIT, OpenLLMetry, the opentelemetry-python
+contrib GenAI instrumentations, the Langfuse SDK). Wrap the exporter you already use:
+
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from saef.integrations.otel import SaefSpanExporter
+
+    exporter = SaefSpanExporter(OTLPSpanExporter(), region="eu-west-1")
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    ...
+    exporter.totals()
+
+A finished span is read-only in SpanProcessor.on_end, so the estimate is added on the way out: each span that carries
+token usage is copied with the saef.* attributes added and the copy is passed to the wrapped exporter.
+"""
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export import SpanExporter
+
+from ._base import Tracker, headline
+
+INPUT_KEYS = ("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens")
+OUTPUT_KEYS = ("gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens")
+CACHE_READ_KEYS = ("gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_read_input_tokens")
+CACHE_WRITE_KEYS = (
+    "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.cache_creation.input_tokens",
+    "gen_ai.usage.cache_creation_input_tokens",
+)
+MODEL_KEYS = ("gen_ai.response.model", "gen_ai.request.model")
+PROVIDER_KEYS = ("gen_ai.provider.name", "gen_ai.system")
+CLOUD_PROVIDERS = ("aws", "azure", "gcp")
+MARKER = "saef.co2e_g"
+
+
+def _first(attrs, keys):
+    for k in keys:
+        v = attrs.get(k)
+        if v is not None:
+            return v
+    return None
+
+
+def _count(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def usage_from_attributes(attrs, input_includes_cache=True):
+    """(model, uncached_input, cached_input, output) from GenAI span attributes, or None without a model or tokens.
+
+    The current names are read first, then the older prompt/completion names that some instrumentations still write.
+    The semantic conventions count cache reads and writes inside the input total, so cache reads are subtracted from
+    it. With input_includes_cache=False the input total is taken as uncached and cache writes are added to it."""
+    model = _first(attrs, MODEL_KEYS)
+    inp, out = _count(_first(attrs, INPUT_KEYS)), _count(_first(attrs, OUTPUT_KEYS))
+    read = _count(_first(attrs, CACHE_READ_KEYS))
+    if input_includes_cache:
+        read = min(read, inp)
+        inp -= read
+    else:
+        inp += _count(_first(attrs, CACHE_WRITE_KEYS))
+    if not isinstance(model, str) or not model or inp + read + out <= 0:
+        return None
+    return model, inp, read, out
+
+
+def input_includes_cache(span):
+    """Whether the span's input token count includes cached tokens, as the semantic conventions say it should.
+
+    OpenLIT's Anthropic instrumentation passes Anthropic's input_tokens through, which excludes cache reads and
+    writes, so those spans are read the other way. A cache-read count above the input count also means the input
+    count excludes the cache."""
+    attrs = span.attributes or {}
+    scope = span.instrumentation_scope
+    if scope is not None and scope.name.startswith("openlit") and _first(attrs, PROVIDER_KEYS) == "anthropic":
+        return False
+    return _count(_first(attrs, CACHE_READ_KEYS)) <= _count(_first(attrs, INPUT_KEYS))
+
+
+def _cloud_provider(attrs):
+    name = _first(attrs, PROVIDER_KEYS)
+    if isinstance(name, str):
+        head = name.split(".")[0].lower()
+        if head in CLOUD_PROVIDERS:
+            return head
+    return None
+
+
+def span_attributes(rec):
+    """The saef.* attributes for one per-call record from the tracker."""
+    attrs = {"saef." + k: v for k, v in headline(rec).items()}
+    attrs.update({
+        "saef.region": rec["region_id"],
+        "saef.model_class": rec["model_class"],
+        "saef.version": rec["dataset_version"],
+        "saef.estimated": True,
+    })
+    return attrs
+
+
+class _EnrichedSpan(ReadableSpan):
+    def __init__(self, span, extra):
+        super().__init__(
+            name=span.name, context=span.context, parent=span.parent, resource=span.resource,
+            attributes={**(span.attributes or {}), **extra}, events=span.events, links=span.links, kind=span.kind,
+            status=span.status, start_time=span.start_time, end_time=span.end_time,
+            instrumentation_scope=span.instrumentation_scope,
+        )
+        self._dropped = (span.dropped_attributes, span.dropped_events, span.dropped_links)
+
+    @property
+    def dropped_attributes(self):
+        return self._dropped[0]
+
+    @property
+    def dropped_events(self):
+        return self._dropped[1]
+
+    @property
+    def dropped_links(self):
+        return self._dropped[2]
+
+
+class SaefSpanExporter(SpanExporter):
+    """Wraps a SpanExporter and adds saef.* estimate attributes to every span with a model and token usage.
+
+    region defaults to env SAEF_REGION, then 'global-average'. A span's own cloud.region attribute is used when SAEF
+    knows it (the cloud provider is taken from gen_ai.provider.name, for example aws.bedrock), otherwise the default.
+    The resource's cloud.region is not used, because it says where your service runs, not where the model runs.
+    Spans without usage, or for models out of scope, pass through unchanged. Spans that already carry saef.co2e_g are
+    not estimated again. If your instrumentations write usage on both a parent and a child span, both are counted.
+
+    input_includes_cache(span) says whether a span's input token count includes cached tokens. The default follows the
+    semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache."""
+
+    def __init__(self, exporter, region=None, log_path=None, input_includes_cache=input_includes_cache):
+        self._exporter = exporter
+        self._includes_cache = input_includes_cache
+        self._tracker = Tracker(region=region, log_path=log_path)
+
+    def totals(self):
+        return self._tracker.totals()
+
+    def reset(self):
+        self._tracker.reset()
+
+    def _enrich(self, span):
+        attrs = span.attributes or {}
+        if MARKER in attrs:
+            return span
+        usage = usage_from_attributes(attrs, self._includes_cache(span))
+        if usage is None:
+            return span
+        model, inp, cached, out = usage
+        region = attrs.get("cloud.region")
+        region = region if isinstance(region, str) and region else None
+        ctx = span.context
+        rec = self._tracker.record(
+            model, inp, out, cached, region=region, provider=_cloud_provider(attrs) if region else None,
+            extra={"trace_id": format(ctx.trace_id, "032x"), "span_id": format(ctx.span_id, "016x")} if ctx else None,
+        )
+        if rec is None:
+            return span
+        return _EnrichedSpan(span, span_attributes(rec))
+
+    def export(self, spans):
+        return self._exporter.export([self._enrich(s) for s in spans])
+
+    def shutdown(self):
+        self._exporter.shutdown()
+
+    def force_flush(self, timeout_millis=30000):
+        return self._exporter.force_flush(timeout_millis)

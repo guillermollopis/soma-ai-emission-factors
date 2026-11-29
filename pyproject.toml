@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 license = "LicenseRef-SAEF-Data-NC-1.0 AND PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE-CODE", "LICENSE"]
 authors = [{ name = "Guillermo Llopis-Garcia", email = "guillermollopis@somaai.earth" }]
-keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
+keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "opentelemetry", "langfuse", "helicone", "openlit", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -36,6 +36,8 @@ langchain = ["langchain>=1.0"]
 llamaindex = ["llama-index-core>=0.10.20"]
 haystack = ["haystack-ai>=2.0"]
 mcp = ["mcp>=1.2,<1.30"]
+otel = ["opentelemetry-sdk>=1.20"]
+langfuse = ["langfuse>=3"]
 test = ["pytest"]
 
 [project.scripts]

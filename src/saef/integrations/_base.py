@@ -2,13 +2,32 @@ import json
 import os
 import threading
 
-from .. import SaefError, estimate
+from .. import ModalityEstimate, SaefError, estimate
 
 DEFAULT_REGION = "global-average"
 
 
 def valid_cost(cost):
     return isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost == cost and cost >= 0
+
+
+def energy_kwh(e):
+    """Facility electricity in kWh: the modality energy, or the electricity term divided by the grid intensity."""
+    if isinstance(e, ModalityEstimate):
+        return e.energy_wh / 1000
+    grid = e.grid_kg_co2e_per_kwh
+    return e.terms_kg_co2e["electricity"] / grid if grid > 0 else None
+
+
+def headline(rec):
+    """The four figures the observability integrations attach: grams CO2e (central and high case), kWh and litres.
+    Energy and water are left out when the estimate has none."""
+    out = {"co2e_g": rec["kg_co2e"] * 1000, "co2e_g_high": rec["kg_co2e_high_case"] * 1000}
+    if rec["energy_kwh"] is not None:
+        out["energy_kwh"] = rec["energy_kwh"]
+    if rec["water_ml"] is not None:
+        out["water_l"] = rec["water_ml"] / 1000
+    return out
 
 
 def default_region():
@@ -30,7 +49,7 @@ class Tracker:
             self._calls = 0
             self._skipped = 0
             self._input = self._cached = self._output = 0
-            self._kg = self._kg_high = self._water = 0.0
+            self._kg = self._kg_high = self._water = self._kwh = 0.0
             self._water_missing = 0
             self._cost = {}
             self._cost_calls = 0
@@ -38,15 +57,12 @@ class Tracker:
             self._by_model = {}
 
     def _estimate(self, model, input_tokens, output_tokens, cached_input_tokens, region, provider):
-        kw = dict(
-            model=model, provider=provider or self.provider, input_tokens=input_tokens,
-            output_tokens=output_tokens, cached_input_tokens=cached_input_tokens,
-        )
+        kw = dict(model=model, input_tokens=input_tokens, output_tokens=output_tokens, cached_input_tokens=cached_input_tokens)
         try:
-            return estimate(region=region or self.region, **kw)
+            return estimate(region=region or self.region, provider=provider or self.provider, **kw)
         except SaefError:
             if region and region != self.region:
-                return estimate(region=self.region, **kw)
+                return estimate(region=self.region, provider=self.provider, **kw)
             raise
 
     def record(self, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, provider=None, extra=None,
@@ -72,6 +88,7 @@ class Tracker:
             "output_tokens": output_tokens,
             "kg_co2e": e.kg_co2e,
             "kg_co2e_high_case": e.kg_co2e_high_case,
+            "energy_kwh": energy_kwh(e),
             "water_ml": e.water_ml,
             "dataset_version": e.version,
             "note": "estimate",
@@ -87,6 +104,7 @@ class Tracker:
             self._output += output_tokens
             self._kg += e.kg_co2e
             self._kg_high += e.kg_co2e_high_case
+            self._kwh += out["energy_kwh"] or 0.0
             if e.water_ml is None:
                 self._water_missing += 1
             else:
@@ -113,6 +131,7 @@ class Tracker:
                 "output_tokens": self._output,
                 "kg_co2e": self._kg,
                 "kg_co2e_high_case": self._kg_high,
+                "energy_kwh": self._kwh,
                 "water_ml": self._water,
                 "calls_without_water_factor": self._water_missing,
                 "by_model": {k: dict(v) for k, v in self._by_model.items()},
