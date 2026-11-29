@@ -16,6 +16,8 @@ already use:
 A finished span is read-only in SpanProcessor.on_end, so the estimate is added on the way out: each span that carries
 token usage is copied with the saef.* attributes added and the copy is passed to the wrapped exporter.
 """
+import logging
+
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter
 
@@ -32,6 +34,8 @@ MODEL_KEYS = ("gen_ai.response.model", "gen_ai.request.model")
 PROVIDER_KEYS = ("gen_ai.provider.name", "gen_ai.system")
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
 MARKER = "saef.co2e_g"
+
+logger = logging.getLogger(__name__)
 
 
 def _first(attrs, keys):
@@ -107,7 +111,7 @@ class _EnrichedSpan(ReadableSpan):
             status=span.status, start_time=span.start_time, end_time=span.end_time,
             instrumentation_scope=span.instrumentation_scope,
         )
-        self._dropped = (span.dropped_attributes, span.dropped_events, span.dropped_links)
+        self._dropped = tuple(getattr(span, k, 0) for k in ("dropped_attributes", "dropped_events", "dropped_links"))
 
     @property
     def dropped_attributes(self):
@@ -164,8 +168,15 @@ class SaefSpanExporter(SpanExporter):
             return span
         return _EnrichedSpan(span, span_attributes(rec))
 
+    def _safe_enrich(self, span):
+        try:
+            return self._enrich(span)
+        except Exception:
+            logger.exception("saef: could not estimate span %r, exported unchanged", getattr(span, "name", None))
+            return span
+
     def export(self, spans):
-        return self._exporter.export([self._enrich(s) for s in spans])
+        return self._exporter.export([self._safe_enrich(s) for s in spans])
 
     def shutdown(self):
         self._exporter.shutdown()

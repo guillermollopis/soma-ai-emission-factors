@@ -62,14 +62,14 @@ class SaefHelicone:
         self._tracker.reset()
 
     def _call(self, method, request_id, path, body):
-        if not self.api_key:
-            raise ValueError("no Helicone API key: pass api_key= or set HELICONE_API_KEY")
         self._send(method, f"{self.base_url}/v1/request/{request_id}/{path}", body, self.api_key, self.timeout)
 
     def record(self, request_id, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, cost=None):
         """Estimate one call and add it to the Helicone request. Returns the per-call dict, or None if out of scope."""
         if not request_id:
             raise ValueError("request_id is required (the helicone-id response header)")
+        if not self.api_key:
+            raise ValueError("no Helicone API key: pass api_key= or set HELICONE_API_KEY")
         rec = self._tracker.record(
             model, input_tokens, output_tokens, cached_input_tokens, region=region, cost=cost,
             extra={"helicone_request_id": request_id},

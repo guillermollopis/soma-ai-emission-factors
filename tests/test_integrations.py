@@ -710,3 +710,66 @@ def test_otel_input_exclusive_of_cache():
         pass
     t = exp.totals()
     assert t["input_tokens"] == 550 + 200 + 150 and t["cached_input_tokens"] == 300 + 300 + 300
+
+
+def test_otel_exporter_delegates_and_never_drops_spans(tmp_path):
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk.trace import SpanLimits, TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+    from saef.integrations.otel import SaefSpanExporter
+
+    class Inner(SpanExporter):
+        def __init__(self):
+            self.spans, self.calls = [], []
+
+        def export(self, spans):
+            self.spans.extend(spans)
+            return SpanExportResult.FAILURE
+
+        def shutdown(self):
+            self.calls.append("shutdown")
+
+        def force_flush(self, timeout_millis=30000):
+            self.calls.append(timeout_millis)
+            return False
+
+    inner = Inner()
+    exp = SaefSpanExporter(inner, log_path=str(tmp_path))  # a directory: writing the log fails
+    provider = TracerProvider(span_limits=SpanLimits(max_span_attributes=3))
+    provider.add_span_processor(SimpleSpanProcessor(exp))
+    tracer = provider.get_tracer("t")
+    attrs = {"gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5}
+    with tracer.start_as_current_span("usage", attributes=attrs):
+        pass
+    with tracer.start_as_current_span("plain"):
+        pass
+    assert [s.name for s in inner.spans] == ["usage", "plain"]
+    assert exp.export([]) == SpanExportResult.FAILURE
+    assert exp.force_flush(5) is False
+    exp.shutdown()
+    assert inner.calls == [5, "shutdown"]
+
+    inner.spans.clear()
+    ok = SaefSpanExporter(inner)
+    provider = TracerProvider(span_limits=SpanLimits(max_span_attributes=3))
+    provider.add_span_processor(SimpleSpanProcessor(ok))
+    with provider.get_tracer("t").start_as_current_span("usage", attributes={"extra": 1, **attrs}):
+        pass
+    span, = inner.spans
+    assert "saef.co2e_g" in span.attributes and span.dropped_attributes == 1
+
+
+def test_helicone_and_langfuse_reject_before_counting(monkeypatch):
+    from saef.integrations.helicone import SaefHelicone
+    from saef.integrations.langfuse import SaefLangfuse
+
+    monkeypatch.delenv("HELICONE_API_KEY", raising=False)
+    hc = SaefHelicone(send=lambda *a: None)
+    with pytest.raises(ValueError):
+        hc.record("abc", "gpt-4o", 10, 5)
+    assert hc.totals()["calls"] == 0
+    fake = FakeLangfuse()
+    lf = SaefLangfuse(client=fake)
+    with pytest.raises(ValueError):
+        lf.score("gpt-4o", 10, 5, observation_id="o1")
+    assert lf.totals()["calls"] == 0 and fake.calls == []

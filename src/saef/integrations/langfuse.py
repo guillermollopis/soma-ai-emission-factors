@@ -47,6 +47,8 @@ class SaefLangfuse:
     def score(self, model, input_tokens, output_tokens, cached_input_tokens=0, trace_id=None, observation_id=None,
               region=None, cost=None):
         """Estimate one call and attach it. Returns the per-call dict, or None (and no scores) if out of scope."""
+        if observation_id and not trace_id:
+            raise ValueError("observation_id needs trace_id")
         rec = self._tracker.record(
             model, input_tokens, output_tokens, cached_input_tokens, region=region, cost=cost,
             extra={"trace_id": trace_id, "observation_id": observation_id},
