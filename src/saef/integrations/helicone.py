@@ -44,8 +44,8 @@ class SaefHelicone:
 
     Properties added: saef_co2e_g, saef_co2e_g_high, saef_energy_kwh, saef_water_l (energy and water only when the
     estimate has them), saef_region, saef_model_class, saef_version and saef_estimated. With scores=True, also the
-    integer scores saef_co2e_ug, saef_energy_uwh and saef_water_ul. HTTP errors are raised, and the call is still
-    counted in totals()."""
+    integer scores saef_co2e_ug, saef_energy_uwh and saef_water_ul. HTTP errors are raised with the counted estimate on the
+    exception as saef_record: retry with attach(request_id, err.saef_record), not record()."""
 
     def __init__(self, api_key=None, region=None, log_path=None, base_url=US, scores=False, timeout=10, send=_send):
         self.api_key = api_key or os.environ.get("HELICONE_API_KEY")
@@ -76,6 +76,16 @@ class SaefHelicone:
         )
         if rec is None:
             return None
+        try:
+            self.attach(request_id, rec)
+        except Exception as e:
+            e.saef_record = rec
+            raise
+        return rec
+
+    def attach(self, request_id, rec):
+        """Send an estimate record() already counted. After an HTTP error, retry with this and the exception's
+        saef_record so the call is not counted twice."""
         figures = headline(rec)
         props = {PREFIX + k: repr(float(v)) for k, v in figures.items()}
         props.update({
@@ -87,7 +97,6 @@ class SaefHelicone:
         if self.scores:
             scores = {PREFIX + SCORE_UNITS[k][0]: round(v * SCORE_UNITS[k][1]) for k, v in figures.items() if k in SCORE_UNITS}
             self._call("POST", request_id, "score", {"scores": scores})
-        return rec
 
     def record_response(self, resp, request_id, region=None, model=None):
         """Same as record() with the model and token usage read from an OpenAI or Anthropic response object or dict."""

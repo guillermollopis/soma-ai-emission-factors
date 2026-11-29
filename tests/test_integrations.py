@@ -773,3 +773,22 @@ def test_helicone_and_langfuse_reject_before_counting(monkeypatch):
     with pytest.raises(ValueError):
         lf.score("gpt-4o", 10, 5, observation_id="o1")
     assert lf.totals()["calls"] == 0 and fake.calls == []
+
+
+def test_helicone_retry_with_attach_counts_once():
+    from saef.integrations.helicone import SaefHelicone
+
+    calls = []
+
+    def flaky(method, url, body, api_key, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise OSError("not logged yet")
+
+    hc = SaefHelicone(api_key="k", region="eu-west-1", send=flaky)
+    with pytest.raises(OSError) as err:
+        hc.record("req-1", "gpt-4o-mini", 1000, 500)
+    rec = err.value.saef_record
+    hc.attach("req-1", rec)
+    assert hc.totals()["calls"] == 1
+    assert len(calls) > 2
