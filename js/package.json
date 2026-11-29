@@ -1,5 +1,5 @@
 {
-  "name": "saef",
+  "name": "somaai-saef",
   "version": "3.10.0",
   "description": "Estimate the carbon, energy and water of LLM API calls (OpenAI, Anthropic, Vercel AI SDK) from token usage, with per-token emission factors by model class and cloud region (SAEF, non-commercial licence)",
   "license": "SEE LICENSE IN LICENSE",

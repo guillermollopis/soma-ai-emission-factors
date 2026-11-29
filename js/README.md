@@ -7,15 +7,17 @@ Use it to estimate the carbon (kg CO2e), energy (kWh) and water (L) of OpenAI, A
 ## Install
 
 ```bash
-npm install saef
+npm install https://github.com/guillermollopis/soma-ai-emission-factors/releases/download/v3.10.0/somaai-saef-3.10.0.tgz
 ```
+
+The package is attached to each GitHub release until it is listed on npm as `somaai-saef`.
 
 Node 18 or later. ESM and CommonJS are both supported, with types. The Vercel AI SDK middleware needs the `ai` package, which is an optional peer dependency.
 
 ## Example
 
 ```ts
-import { estimate, modelClassFor, factor, citation } from "saef";
+import { estimate, modelClassFor, factor, citation } from "somaai-saef";
 
 console.log(modelClassFor("gpt-4o")); // "B"
 
@@ -35,7 +37,7 @@ console.log(citation());
 ## Track OpenAI and Anthropic API calls
 
 ```ts
-import { estimateFromResponse } from "saef";
+import { estimateFromResponse } from "somaai-saef";
 
 const resp = await openai.chat.completions.create({ model: "gpt-4o-mini", messages });
 const e = estimateFromResponse(resp, { region: "eu-west-1" });
@@ -52,7 +54,7 @@ const e = estimateFromResponse(msg, { region: "eu-west-1" });
 Running totals per model:
 
 ```ts
-import { Tracker } from "saef";
+import { Tracker } from "somaai-saef";
 
 const tracker = new Tracker({ region: "eu-west-1" });
 tracker.addResponse(resp);
@@ -69,8 +71,8 @@ Non-text models, such as embeddings, images and audio, are skipped and counted i
 ```ts
 import { generateText, wrapLanguageModel } from "ai";
 import { openai } from "@ai-sdk/openai";
-import { Tracker } from "saef";
-import { saefMiddleware } from "saef/ai-sdk";
+import { Tracker } from "somaai-saef";
+import { saefMiddleware } from "somaai-saef/ai-sdk";
 
 const tracker = new Tracker({ region: "eu-west-1" });
 const model = wrapLanguageModel({
@@ -93,7 +95,7 @@ The middleware wraps `doGenerate` and `doStream`. For streams the estimate is co
 `estimateModality(unitCount, unit, model, { region, provider, megapixels })` estimates non-text usage by billing unit, with low, central and high values. `estimateModalityUsage({ input_tokens: 1200, images: 2 }, model, opts)` combines several units of one call. Pass `{ modelType, modelClass }` instead of a model to pick a class directly. No training term is charged.
 
 ```ts
-import { estimateModality } from "saef";
+import { estimateModality } from "somaai-saef";
 
 const e = estimateModality(2_000_000, "input_tokens", "text-embedding-3-small", { region: "eu-west-1" });
 console.log(e.kgCo2e, e.kgCo2eLow, e.kgCo2eHigh, e.waterMl, e.modelType, e.warnings);
