@@ -112,6 +112,13 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case, {t['
 3.905e-07 kg CO2e, 6.250e-07 high case, 0.0018 mL
 ```
 
+On the LiteLLM proxy, list the ready-made instance in config.yaml. It takes the region from `SAEF_REGION` and writes one JSON line per call (estimate, `call_id`, and the cost LiteLLM reports) to the file in `SAEF_LOG_PATH`.
+
+```yaml
+litellm_settings:
+  callbacks: ["saef.integrations.litellm.proxy_handler_instance"]
+```
+
 LangChain, installed with `pip install "saef[langchain]"`. This example uses a fake chat model so it runs offline. With a real model you pass the same handler in `callbacks`.
 
 ```python

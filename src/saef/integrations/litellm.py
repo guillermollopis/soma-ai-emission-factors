@@ -7,7 +7,14 @@
     litellm.callbacks = [logger]
     ...
     logger.totals()
+
+On the LiteLLM proxy, in config.yaml (region from env SAEF_REGION, records to the file in env SAEF_LOG_PATH):
+
+    litellm_settings:
+      callbacks: ["saef.integrations.litellm.proxy_handler_instance"]
 """
+import os
+
 from litellm.integrations.custom_logger import CustomLogger
 
 from ._base import Tracker
@@ -79,3 +86,6 @@ class SaefLogger(CustomLogger):
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
         self._handle(kwargs, response_obj)
+
+
+proxy_handler_instance = SaefLogger(log_path=os.environ.get("SAEF_LOG_PATH"))

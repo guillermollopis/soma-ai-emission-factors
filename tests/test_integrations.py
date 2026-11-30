@@ -792,3 +792,11 @@ def test_helicone_retry_with_attach_counts_once():
     hc.attach("req-1", rec)
     assert hc.totals()["calls"] == 1
     assert len(calls) > 2
+
+
+def test_litellm_proxy_handler_instance():
+    pytest.importorskip("litellm")
+    from litellm.proxy.types_utils.utils import get_instance_fn
+    from saef.integrations.litellm import SaefLogger
+
+    assert isinstance(get_instance_fn("saef.integrations.litellm.proxy_handler_instance"), SaefLogger)
