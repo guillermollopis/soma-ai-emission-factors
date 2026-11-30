@@ -14,7 +14,7 @@ from ._core import (
     regions,
 )
 
-__version__ = "3.10.0"
+__version__ = "3.11.0"
 
 
 def _get(rec, key):
