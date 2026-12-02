@@ -284,6 +284,22 @@ saef.estimated True
 
 What is read: `gen_ai.response.model`, then `gen_ai.request.model`; `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, or the older `gen_ai.usage.prompt_tokens` and `gen_ai.usage.completion_tokens` that older instrumentation versions write; `gen_ai.usage.cache_read.input_tokens` (or the underscore form `gen_ai.usage.cache_read_input_tokens`). The conventions count cached tokens inside the input total, so cache reads are subtracted from it to get the cache credit. OpenLIT's Anthropic instrumentation passes Anthropic's own input count through, which excludes the cache, so for those spans cache reads are added instead, and cache writes (`gen_ai.usage.cache_creation.input_tokens` or `cache_write`) count as ordinary input. Pass `input_includes_cache=` a function of the span to override the rule. A span's own `cloud.region` is used when SAEF knows it, with the cloud taken from `gen_ai.provider.name` (for example `aws.bedrock`). The resource's `cloud.region` is not used, because it says where your service runs, not where the model runs.
 
+Arize Phoenix and OpenInference, installed with `pip install "saef[otel]" arize-phoenix-otel openinference-instrumentation-openai`. The same exporter reads spans written with the OpenInference conventions, so the estimate shows up per trace in Phoenix. Wrap the OTLP exporter that Phoenix uses and register it yourself:
+
+```python
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from saef.integrations.otel import SaefSpanExporter
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(SaefSpanExporter(OTLPSpanExporter("http://localhost:6006/v1/traces"), region="eu-west-1")))
+OpenAIInstrumentor().instrument(tracer_provider=provider)
+```
+
+Only spans with `openinference.span.kind` set to `LLM` are estimated, from `llm.response.model_name`, `llm.model_name` or `llm.request.model_name`, `llm.token_count.prompt`, `llm.token_count.completion` and `llm.token_count.prompt_details.cache_read` (`cache_write` is added as ordinary input only when the prompt count excludes the cache). The OpenInference spec counts cache tokens inside `llm.token_count.prompt`, so cache reads are subtracted from it, as for the GenAI names. `llm.provider` (for example `aws`) selects the cloud for a span's `cloud.region`. When a span has both conventions the GenAI attributes are used. EMBEDDING, CHAIN, TOOL and other span kinds pass through unchanged. The `saef.*` attributes are estimates, never measurements.
+
 | attribute | type | meaning |
 |---|---|---|
 | `saef.co2e_g` | double | central estimate, grams CO2e, location-based |

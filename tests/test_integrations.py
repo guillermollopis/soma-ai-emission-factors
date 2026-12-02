@@ -800,3 +800,88 @@ def test_litellm_proxy_handler_instance():
     from saef.integrations.litellm import SaefLogger
 
     assert isinstance(get_instance_fn("saef.integrations.litellm.proxy_handler_instance"), SaefLogger)
+
+
+def _oi_llm(**extra):
+    return {"openinference.span.kind": "LLM", "llm.model_name": "gpt-4o", "llm.token_count.prompt": 1200,
+            "llm.token_count.completion": 300, **extra}
+
+
+def test_otel_exporter_enriches_openinference_span_like_genai():
+    tracer, exp, mem = _otel({"region": "eu-west-1"})
+    genai = {"gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1200, "gen_ai.usage.output_tokens": 300,
+             "gen_ai.usage.cache_read.input_tokens": 800}
+    with tracer.start_as_current_span("ChatCompletion", attributes=_oi_llm(**{
+        "llm.provider": "openai", "llm.system": "openai", "llm.token_count.prompt_details.cache_read": 800,
+        "llm.token_count.prompt_details.cache_write": 100,
+    })):
+        pass
+    with tracer.start_as_current_span("chat gpt-4o", attributes=genai):
+        pass
+    oi, gen = mem.get_finished_spans()
+    keys = [k for k in gen.attributes if k.startswith("saef.")]
+    assert keys and {k: oi.attributes[k] for k in keys} == {k: gen.attributes[k] for k in keys}
+    assert oi.attributes["llm.token_count.prompt"] == 1200
+    t = exp.totals()
+    assert t["calls"] == 2 and t["input_tokens"] == 800 and t["cached_input_tokens"] == 1600
+
+
+def test_otel_exporter_openinference_model_names_cache_and_exclusive_input():
+    from saef.integrations.otel import usage_from_attributes
+
+    assert usage_from_attributes(_oi_llm(**{"llm.response.model_name": "gpt-4o-2024-08-06"}))[0] == "gpt-4o-2024-08-06"
+    assert usage_from_attributes({k: v for k, v in _oi_llm().items() if k != "llm.model_name"} | {"llm.request.model_name": "gpt-4o"})[0] == "gpt-4o"
+    excl = _oi_llm(**{"llm.token_count.prompt": 100, "llm.token_count.prompt_details.cache_read": 300,
+                      "llm.token_count.prompt_details.cache_write": 50})
+    assert usage_from_attributes(excl) == ("gpt-4o", 0, 100, 300)
+    assert usage_from_attributes(excl, input_includes_cache=False) == ("gpt-4o", 150, 300, 300)
+    tracer, exp, mem = _otel()
+    with tracer.start_as_current_span("chat", attributes=excl):
+        pass
+    assert exp.totals()["input_tokens"] == 150 and exp.totals()["cached_input_tokens"] == 300
+
+
+def test_otel_exporter_genai_wins_over_openinference_and_other_kinds_untouched():
+    tracer, exp, mem = _otel({"region": "eu-west-1"})
+    with tracer.start_as_current_span("both", attributes=_oi_llm(**{
+        "gen_ai.request.model": "claude-sonnet-4-5", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 50,
+    })):
+        pass
+    for kind in ("EMBEDDING", "CHAIN", "TOOL", "AGENT"):
+        with tracer.start_as_current_span(kind, attributes=_oi_llm(**{"openinference.span.kind": kind})):
+            pass
+    with tracer.start_as_current_span("no kind", attributes={k: v for k, v in _oi_llm().items() if k != "openinference.span.kind"}):
+        pass
+    both, *rest = mem.get_finished_spans()
+    d = direct(model="claude-sonnet-4-5", region="eu-west-1", input_tokens=100, output_tokens=50)
+    assert both.attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
+    assert not any(k.startswith("saef.") for s in rest for k in s.attributes)
+    assert exp.totals()["calls"] == 1
+
+
+def test_otel_exporter_openinference_unknown_model_is_skipped():
+    tracer, exp, mem = _otel()
+    with tracer.start_as_current_span("audio", attributes=_oi_llm(**{"llm.model_name": "gpt-4o-mini-audio-preview"})):
+        pass
+    with tracer.start_as_current_span("no tokens", attributes={"openinference.span.kind": "LLM", "llm.model_name": "gpt-4o"}):
+        pass
+    assert not any(k.startswith("saef.") for s in mem.get_finished_spans() for k in s.attributes)
+    assert exp.totals()["calls"] == 0 and exp.totals()["skipped_calls"] == 1
+
+
+def test_otel_exporter_reads_real_openinference_openai_attributes():
+    pytest.importorskip("openinference.instrumentation.openai")
+    openai = pytest.importorskip("openai")
+    from types import SimpleNamespace
+
+    from openinference.instrumentation.openai._response_attributes_extractor import _ResponseAttributesExtractor
+
+    usage = SimpleNamespace(total_tokens=1500, prompt_tokens=1200, completion_tokens=300,
+                            prompt_tokens_details=SimpleNamespace(cached_tokens=800))
+    attrs = dict(_ResponseAttributesExtractor(openai)._get_attributes_from_completion_usage(usage))
+    attrs.update({"openinference.span.kind": "LLM", "llm.model_name": "gpt-4o"})
+    tracer, exp, mem = _otel({"region": "eu-west-1"})
+    with tracer.start_as_current_span("ChatCompletion", attributes=attrs):
+        pass
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    assert mem.get_finished_spans()[0].attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `saef.integrations.otel.SaefSpanExporter` now also reads spans written with the OpenInference conventions (Arize Phoenix, `openinference-instrumentation-*`): spans with `openinference.span.kind` `LLM` are estimated from `llm.model_name` (or `llm.response.model_name`, `llm.request.model_name`), `llm.token_count.prompt`, `llm.token_count.completion` and `llm.token_count.prompt_details.cache_read`. GenAI attributes still win when both are present, and other span kinds are left unchanged.
+
 ## 3.11.0 (2026-11-30)
 
 - New `saef.integrations.otel.SaefSpanExporter`, a span exporter that wraps the one you already use and adds `saef.co2e_g`, `saef.co2e_g_high`, `saef.energy_kwh`, `saef.water_l`, `saef.region`, `saef.model_class`, `saef.version` and `saef.estimated` to every GenAI span with a model and token usage. It reads the GenAI semantic conventions (`gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `gen_ai.response.model`, `gen_ai.request.model`), the older `prompt_tokens`/`completion_tokens` names, and a span's own `cloud.region`, so it works with OpenLIT, OpenLLMetry, the opentelemetry-python-contrib GenAI instrumentations and Langfuse's OTel endpoint. A finished span is read-only, so spans are copied with the attributes added on export. New optional extra `otel`.
