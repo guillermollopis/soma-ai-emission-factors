@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New JavaScript `SaefSpanExporter` in `somaai-saef/otel`, the equivalent of `saef.integrations.otel.SaefSpanExporter`. It wraps an OpenTelemetry span exporter and adds the same `saef.*` estimate attributes to spans with a model and token usage, read from the GenAI semantic conventions or the Vercel AI SDK telemetry attributes. Only per-model-call spans are enriched, so a trace is not counted twice. `@opentelemetry/sdk-trace-base` is an optional peer dependency.
+
 ## 3.11.0 (2026-11-30)
 
 - New `saef.integrations.otel.SaefSpanExporter`, a span exporter that wraps the one you already use and adds `saef.co2e_g`, `saef.co2e_g_high`, `saef.energy_kwh`, `saef.water_l`, `saef.region`, `saef.model_class`, `saef.version` and `saef.estimated` to every GenAI span with a model and token usage. It reads the GenAI semantic conventions (`gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `gen_ai.response.model`, `gen_ai.request.model`), the older `prompt_tokens`/`completion_tokens` names, and a span's own `cloud.region`, so it works with OpenLIT, OpenLLMetry, the opentelemetry-python-contrib GenAI instrumentations and Langfuse's OTel endpoint. A finished span is read-only, so spans are copied with the attributes added on export. New optional extra `otel`.

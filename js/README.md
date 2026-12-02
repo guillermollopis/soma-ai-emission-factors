@@ -90,6 +90,44 @@ console.log(tracker.totals());
 
 The middleware wraps `doGenerate` and `doStream`. For streams the estimate is computed on the `finish` part. It never changes the result or throws into your call. A call that cannot be estimated, for example an embedding model, is reported to `onError` and skipped. It reads the usage of AI SDK language model specification V2, V3 and V4, including the older `promptTokens` and `completionTokens` names, and takes cache reads from `cachedInputTokens` (or `inputTokens.cacheRead`). Tested against `ai` 7.0.177.
 
+## OpenTelemetry (Vercel AI SDK telemetry, Langfuse, any OTLP backend)
+
+```bash
+npm install somaai-saef @opentelemetry/sdk-trace-base
+```
+
+`SaefSpanExporter` wraps the span exporter you already use and adds an estimate to every span that carries a model and token usage. The spans can come from the AI SDK telemetry or from any instrumentation that writes the GenAI semantic conventions, and go to Langfuse, OpenLIT or any OTLP backend.
+
+```ts
+import { generateText, registerTelemetry } from "ai";
+import { OpenTelemetry } from "@ai-sdk/otel";
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
+import { SaefSpanExporter } from "somaai-saef/otel";
+
+const exporter = new SaefSpanExporter(new OTLPTraceExporter(), { region: "eu-west-1" });
+new NodeTracerProvider({ spanProcessors: [new BatchSpanProcessor(exporter)] }).register();
+registerTelemetry(new OpenTelemetry());
+
+await generateText({
+  model: "anthropic/claude-sonnet-5.5",
+  prompt: "Hello",
+  telemetry: { functionId: "greeting" },
+});
+console.log(exporter.totals());
+```
+
+On `ai` 5 and 6 the call option is `experimental_telemetry: { isEnabled: true }` and no `registerTelemetry` is needed.
+
+Each enriched span gets `saef.co2e_g`, `saef.co2e_g_high` (grams CO2e, central and high case), `saef.energy_kwh`, `saef.water_l` (left out where the region has no water factor), `saef.region`, `saef.model_class`, `saef.version` and `saef.estimated` (always `true`). They are estimates, not measurements. The original span is not modified, a copy with the extra attributes is exported. Spans without a model and usage, spans for models out of scope, and spans that already carry `saef.co2e_g` pass through unchanged.
+
+- Attributes read, in this order: `gen_ai.response.model`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` and `output_tokens` (older `prompt_tokens`, `completion_tokens`), `gen_ai.usage.cache_read.input_tokens` and the cache write names, then the AI SDK legacy attributes `ai.response.model`, `ai.model.id`, `ai.usage.inputTokens`, `ai.usage.outputTokens`, `ai.usage.cachedInputTokens` (`ai` 7) and `ai.usage.promptTokens`, `ai.usage.completionTokens` (`ai` 4 to 6).
+- Input counts include cached tokens, as in the semantic conventions and the AI SDK, so cache reads are subtracted from the input count and charged at the cached rate. If a span's cache-read count is larger than its input count, or the span comes from OpenLIT's Anthropic instrumentation, the input count is taken as excluding the cache. Override with the `inputIncludesCache(span)` option.
+- Counted once per model call. The AI SDK writes usage on the span that wraps a whole generation (`invoke_agent {model}`, or `ai.generateText`, `ai.streamText`, `ai.generateObject`, `ai.streamObject` in the legacy format) as well as on each model call inside it (`chat {model}`, `ai.generateText.doGenerate`, `ai.streamText.doStream`). Only the model call spans are enriched, so summing `saef.co2e_g` over a trace does not count a call twice. If another instrumentation writes usage on both a parent and a child span, both are counted.
+- Region: `region`, then `SAEF_REGION`, then the global average. A span's own `cloud.region` attribute is used when SAEF knows it. The resource's `cloud.region` is not used, because it says where your service runs, not where the model runs.
+- `exporter.totals()` and `exporter.reset()` give running totals, as for `Tracker`.
+
 ## Embeddings, images, reranking, moderation, transcription, speech, voice and video
 
 `estimateModality(unitCount, unit, model, { region, provider, megapixels })` estimates non-text usage by billing unit, with low, central and high values. `estimateModalityUsage({ input_tokens: 1200, images: 2 }, model, opts)` combines several units of one call. Pass `{ modelType, modelClass }` instead of a model to pick a class directly. No training term is charged.
