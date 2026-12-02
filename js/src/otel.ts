@@ -18,7 +18,7 @@ const CACHE_WRITE_KEYS = [
 const MODEL_KEYS = ["gen_ai.response.model", "gen_ai.request.model", "ai.response.model", "ai.model.id"];
 const PROVIDER_KEYS = ["gen_ai.provider.name", "gen_ai.system"];
 const CLOUD_PROVIDERS = ["aws", "azure", "gcp"];
-const AI_SDK_PARENT_OPERATIONS = ["ai.generateText", "ai.streamText", "ai.generateObject", "ai.streamObject"];
+const AI_SDK_MODEL_CALL = /\.do[A-Z]\w*$/;
 const MARKER = "saef.co2e_g";
 
 type Attrs = ReadableSpan["attributes"];
@@ -73,12 +73,14 @@ export function inputIncludesCache(span: ReadableSpan): boolean {
 }
 
 /**
- * The AI SDK writes usage on the call that wraps a whole generation (the invoke_agent span, or ai.generateText and
- * its siblings) as well as on each model call inside it. Only the per-call spans are estimated, so summing
+ * The AI SDK writes usage on the call that wraps a whole generation (the invoke_agent span, or ai.generateText,
+ * ai.workflowAgent.stream and their siblings) as well as on each model call inside it (ai.generateText.doGenerate,
+ * ai.streamText.doStream and the other do* operations). Only the per-call spans are estimated, so summing
  * saef.co2e_g over a trace counts each model call once.
  */
 export function isAiSdkAggregateSpan(attrs: Attrs): boolean {
-  return attrs["gen_ai.operation.name"] === "invoke_agent" || AI_SDK_PARENT_OPERATIONS.includes(attrs["ai.operationId"] as string);
+  const op = attrs["ai.operationId"];
+  return attrs["gen_ai.operation.name"] === "invoke_agent" || (typeof op === "string" && !AI_SDK_MODEL_CALL.test(op));
 }
 
 function cloudProvider(attrs: Attrs): string | undefined {

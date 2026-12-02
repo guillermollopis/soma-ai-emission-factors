@@ -62,6 +62,17 @@ describe("SaefSpanExporter", () => {
     expect(exporter.totals().calls).toBe(1);
   });
 
+  it("skips any AI SDK operation span that is not a do* model call, such as ai.workflowAgent.stream", () => {
+    const { mem, exporter, span } = setup();
+    const usage = { "ai.model.id": "gpt-4o", "ai.usage.inputTokens": 300, "ai.usage.outputTokens": 60 };
+    span("ai.workflowAgent.stream", { "ai.operationId": "ai.workflowAgent.stream", ...usage }, [
+      ["ai.generateText.doGenerate", { "ai.operationId": "ai.generateText.doGenerate", ...usage }],
+    ]);
+    expect(saefKeys(byName(mem, "ai.workflowAgent.stream"))).toEqual([]);
+    expect(byName(mem, "ai.generateText.doGenerate").attributes["saef.co2e_g"]).toBeGreaterThan(0);
+    expect(exporter.totals().calls).toBe(1);
+  });
+
   it("reads AI SDK v4 and v5 spans (promptTokens, completionTokens)", () => {
     const { mem, span } = setup();
     span("ai.streamText.doStream", {
