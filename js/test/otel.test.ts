@@ -52,7 +52,13 @@ describe("SaefSpanExporter", () => {
 
   it("reads AI SDK v7 legacy spans (inputTokens, cachedInputTokens) and enriches only the model call", () => {
     const { mem, exporter, span } = setup();
-    const usage = { "ai.usage.inputTokens": 2000, "ai.usage.outputTokens": 150, "ai.usage.cachedInputTokens": 1800 };
+    const usage = {
+      "ai.usage.inputTokens": 2000,
+      "ai.usage.outputTokens": 150,
+      "ai.usage.cachedInputTokens": 1800,
+      "ai.usage.inputTokenDetails.noCacheTokens": 200,
+      "ai.usage.inputTokenDetails.cacheReadTokens": 1800,
+    };
     span("ai.generateText", { "ai.operationId": "ai.generateText", "ai.model.id": "claude-sonnet-4-5", "ai.model.provider": "anthropic.messages", ...usage }, [
       ["ai.generateText.doGenerate", { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "claude-sonnet-4-5", "ai.response.model": "claude-sonnet-4-5", ...usage }],
     ]);
@@ -115,6 +121,24 @@ describe("SaefSpanExporter", () => {
       estimate({ model: "claude-sonnet-4-5", region: "eu-west-1", inputTokens: 150, cachedInputTokens: 300, outputTokens: 40 }).kgCo2e * 1000,
       12,
     );
+  });
+
+  it("takes the AI SDK 5 Anthropic and Bedrock input count as uncached, and AI SDK 6 and other providers as inclusive", () => {
+    const { exporter, span } = setup();
+    const doStream = { "ai.operationId": "ai.streamText.doStream", "ai.model.id": "claude-sonnet-4-5", "ai.usage.outputTokens": 40 };
+    span("v5 anthropic", { ...doStream, "ai.model.provider": "anthropic.messages", "gen_ai.system": "anthropic.messages", "ai.usage.inputTokens": 200, "ai.usage.cachedInputTokens": 1800 });
+    span("v5 bedrock", { ...doStream, "ai.model.provider": "amazon-bedrock", "ai.usage.inputTokens": 200, "ai.usage.cachedInputTokens": 100 });
+    span("v6 anthropic", {
+      ...doStream,
+      "ai.model.provider": "anthropic.messages",
+      "ai.usage.inputTokens": 2000,
+      "ai.usage.cachedInputTokens": 1800,
+      "ai.usage.inputTokenDetails.noCacheTokens": 200,
+    });
+    span("v5 openai", { ...doStream, "ai.model.id": "gpt-4o", "ai.model.provider": "openai.responses", "ai.usage.inputTokens": 2000, "ai.usage.cachedInputTokens": 1800 });
+    const t = exporter.totals();
+    expect(t.inputTokens).toBe(200 + 200 + 200 + 200);
+    expect(t.cachedInputTokens).toBe(1800 + 100 + 1800 + 1800);
   });
 
   it("uses a span's own cloud.region, falls back to the default for an unknown one", () => {

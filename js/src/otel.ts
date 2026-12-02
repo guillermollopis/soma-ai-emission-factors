@@ -19,6 +19,8 @@ const MODEL_KEYS = ["gen_ai.response.model", "gen_ai.request.model", "ai.respons
 const PROVIDER_KEYS = ["gen_ai.provider.name", "gen_ai.system"];
 const CLOUD_PROVIDERS = ["aws", "azure", "gcp"];
 const AI_SDK_MODEL_CALL = /\.do[A-Z]\w*$/;
+const AI_SDK_PROVIDER_KEYS = ["gen_ai.system", "ai.model.provider"];
+const AI_SDK_INPUT_EXCLUDES_CACHE = /anthropic|bedrock/;
 const MARKER = "saef.co2e_g";
 
 type Attrs = ReadableSpan["attributes"];
@@ -63,12 +65,21 @@ export function usageFromAttributes(attrs: Attrs, inputIncludesCache = true): Sp
 
 /**
  * Whether a span's input token count includes cached tokens, as the semantic conventions say it should. OpenLIT's
- * Anthropic instrumentation passes Anthropic's input_tokens through, which excludes cache reads and writes. A cache
- * read count above the input count also means the input count excludes the cache.
+ * Anthropic instrumentation passes Anthropic's input_tokens through, which excludes cache reads and writes. So do
+ * the AI SDK 5 Anthropic and Amazon Bedrock providers, whose spans have no ai.usage.inputTokenDetails.noCacheTokens;
+ * from AI SDK 6 the input count includes the cache. A cache read count above the input count also means the input
+ * count excludes the cache.
  */
 export function inputIncludesCache(span: ReadableSpan): boolean {
   const attrs = span.attributes;
   if (span.instrumentationScope?.name.startsWith("openlit") && first(attrs, PROVIDER_KEYS) === "anthropic") return false;
+  if (
+    typeof attrs["ai.operationId"] === "string" &&
+    attrs["ai.usage.inputTokenDetails.noCacheTokens"] === undefined &&
+    AI_SDK_INPUT_EXCLUDES_CACHE.test(String(first(attrs, AI_SDK_PROVIDER_KEYS)))
+  ) {
+    return false;
+  }
   return count(first(attrs, CACHE_READ_KEYS)) <= count(first(attrs, INPUT_KEYS));
 }
 
