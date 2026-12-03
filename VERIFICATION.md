@@ -1,6 +1,6 @@
 # Verification
 
-SAEF is an open dataset of estimated carbon and water factors for AI inference. This page describes the public checks that re-run on it automatically, so a buyer or auditor can see the results without paying for an audit.
+SAEF is a public dataset of estimated carbon and water factors for AI inference. This page describes the public checks that re-run on it automatically, so a buyer or auditor can see the results without paying for an audit.
 
 ## What runs and how often
 
