@@ -82,4 +82,4 @@ class SaefUsageTracker(UsageTracker):
         except SaefError:
             pass
         except Exception:
-            logger.exception("saef: could not estimate DSPy usage for %r, call not counted", lm)
+            logger.exception("saef: could not estimate DSPy usage for %r", lm)
