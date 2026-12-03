@@ -193,7 +193,7 @@ def test_openai_stream_usage_chunk_real_sdk():
 
 
 def test_anthropic_message_delta_with_and_without_input_tokens():
-    """message_delta usage is cumulative and carries input and cache counts only on recent API versions.
+    """message_delta usage is cumulative. The docs show events with and without input and cache counts.
     https://platform.claude.com/docs/en/build-with-claude/streaming"""
     delta = {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
              "usage": {"input_tokens": 10682, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 510}}
