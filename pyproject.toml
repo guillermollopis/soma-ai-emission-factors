@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "saef"
 dynamic = ["version"]
-description = "Estimate the carbon and water footprint of AI API calls (OpenAI, Anthropic, LiteLLM, LangChain, LlamaIndex, Haystack) with SAEF, per-token emission factors"
+description = "Estimate the carbon and water footprint of AI API calls (OpenAI, Anthropic, LiteLLM, LangChain, LlamaIndex, Haystack, Pydantic AI, OpenAI Agents SDK, DSPy, CrewAI) with SAEF, per-token emission factors"
 readme = "PYPI_README.md"
 requires-python = ">=3.9"
 license = "LicenseRef-SAEF-Data-NC-1.0 AND PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE-CODE", "LICENSE"]
 authors = [{ name = "Guillermo Llopis-Garcia", email = "guillermollopis@somaai.earth" }]
-keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "opentelemetry", "langfuse", "helicone", "openlit", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
+keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "pydantic-ai", "openai-agents", "dspy", "crewai", "opentelemetry", "langfuse", "helicone", "openlit", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -38,6 +38,10 @@ haystack = ["haystack-ai>=2.0"]
 mcp = ["mcp>=1.2,<1.30"]
 otel = ["opentelemetry-sdk>=1.20"]
 langfuse = ["langfuse>=3"]
+pydantic-ai = ["pydantic-ai-slim>=2.0", "opentelemetry-sdk>=1.20"]
+openai-agents = ["openai-agents>=0.26"]
+dspy = ["dspy>=3.5"]
+crewai = ["crewai>=1.15"]
 test = ["pytest"]
 
 [project.scripts]
