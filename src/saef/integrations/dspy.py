@@ -37,6 +37,11 @@ class SaefUsageTracker(UsageTracker):
         self._tracker.reset()
         self.usage_data.clear()
 
+    # dspy.Parallel deep-copies the context's usage tracker into each worker thread and drops the copies afterwards,
+    # so a copy would lose those calls, and the lock in Tracker cannot be copied.
+    def __deepcopy__(self, memo):
+        return self
+
     def add_usage(self, lm, usage_entry):
         super().add_usage(lm, usage_entry)
         try:

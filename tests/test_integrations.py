@@ -1276,3 +1276,18 @@ def test_crewai_listener_provider_usage_shapes(crewai_listener, model, usage, ex
         assert t["calls"] == 0
     else:
         assert (t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == expected and t["calls"] == 1
+
+
+def test_dspy_usage_tracker_counts_every_call_in_dspy_parallel():
+    dspy, lm = _dspy_lm("openai/gpt-4o", {"input_tokens": 100, "output_tokens": 20})
+    from saef.integrations.dspy import SaefUsageTracker
+
+    tracker = SaefUsageTracker()
+    predict = dspy.Predict("question -> answer")
+    with dspy.context(lm=lm, usage_tracker=tracker):
+        out = dspy.Parallel(num_threads=4, disable_progress_bar=True)([(predict, {"question": str(i)}) for i in range(6)])
+    assert [o.answer for o in out] == ["blue"] * 6
+    t = tracker.totals()
+    assert (t["calls"], t["input_tokens"], t["output_tokens"]) == (6, 600, 120)
+    assert len(tracker.usage_data["openai/gpt-4o"]) == 6
+
