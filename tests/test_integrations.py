@@ -1169,3 +1169,54 @@ def test_openai_agents_processor_skips_response_span_without_model_and_logs(agen
     processor.reset()
     assert processor.totals()["calls"] == 0
 
+
+def _dspy_lm(model, usage):
+    dspy = pytest.importorskip("dspy")
+    from dspy.lm15 import Message, Response, TextPart, Usage
+
+    class Engine:
+        def complete(self, request):
+            return Response(id="r1", model=model, message=Message.assistant([TextPart("<answer>blue</answer>")]),
+                            finish_reason="stop", usage=Usage(**usage))
+
+    return dspy, dspy.BaseLM(model, engine=Engine(), cache=False)
+
+
+def test_dspy_usage_tracker_one_estimate_per_lm_call():
+    dspy, lm = _dspy_lm("openai/gpt-4o", {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 800,
+                                          "cache_write_tokens": 100, "reasoning_tokens": 100})
+    from saef.integrations.dspy import SaefUsageTracker
+
+    tracker = SaefUsageTracker(region="eu-west-1")
+    predict = dspy.Predict("question -> answer")
+    with dspy.context(lm=lm, usage_tracker=tracker):
+        assert predict(question="Sky colour?").answer == "blue"
+        predict(question="Sea colour?")
+    t = tracker.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1600, 600)
+    d = direct(model="openai/gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    assert t["kg_co2e"] == pytest.approx(2 * d.kg_co2e)
+    assert len(tracker.usage_data["openai/gpt-4o"]) == 2
+    tracker.reset()
+    assert tracker.totals()["calls"] == 0 and not tracker.usage_data
+
+
+def test_dspy_usage_tracker_skips_cache_hits_and_empty_usage(monkeypatch, tmp_path):
+    dspy, lm = _dspy_lm("openai/gpt-4o-mini", {"input_tokens": 100, "output_tokens": 20})
+    from dspy.clients.cache import Cache
+    from saef.integrations.dspy import SaefUsageTracker
+
+    monkeypatch.setattr(dspy, "cache", Cache(enable_disk_cache=False, enable_memory_cache=True, disk_cache_dir=str(tmp_path)))
+    cached_lm = lm.copy(cache=True)
+    _, empty_lm = _dspy_lm("openai/gpt-4o-mini", {})
+    tracker = SaefUsageTracker()
+    predict = dspy.Predict("question -> answer")
+    with dspy.context(lm=cached_lm, usage_tracker=tracker):
+        predict(question="Sky colour?")
+        predict(question="Sky colour?")
+    with dspy.context(lm=empty_lm, usage_tracker=tracker):
+        predict(question="Sky colour?")
+    t = tracker.totals()
+    assert (t["calls"], t["input_tokens"], t["output_tokens"]) == (1, 100, 20)
+    assert t["by_model"]["openai/gpt-4o-mini"]["kg_co2e"] == direct(model="openai/gpt-4o-mini", region="global-average", input_tokens=100, output_tokens=20).kg_co2e
+
