@@ -1208,6 +1208,7 @@ def test_dspy_usage_tracker_skips_cache_hits_and_empty_usage(monkeypatch, tmp_pa
     from dspy.clients.cache import Cache
     from saef.integrations.dspy import SaefUsageTracker
 
+    monkeypatch.setenv("DSPY_CACHEDIR", str(tmp_path / "default-cache"))
     monkeypatch.setattr(dspy, "cache", Cache(enable_disk_cache=False, enable_memory_cache=True, disk_cache_dir=str(tmp_path)))
     cached_lm = lm.copy(cache=True)
     _, empty_lm = _dspy_lm("openai/gpt-4o-mini", {})
@@ -1224,9 +1225,12 @@ def test_dspy_usage_tracker_skips_cache_hits_and_empty_usage(monkeypatch, tmp_pa
 
 
 @pytest.fixture
-def crewai_listener(monkeypatch):
+def crewai_listener(monkeypatch, tmp_path):
     for k, v in (("CREWAI_DISABLE_TELEMETRY", "true"), ("CREWAI_TRACING_ENABLED", "false"), ("CREWAI_DISABLE_VERSION_CHECK", "true")):
         monkeypatch.setenv(k, v)
+    # A kickoff writes a task output database and a key file under the user's data directory.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     pytest.importorskip("crewai")
     from crewai.events import crewai_event_bus
     from saef.integrations.crewai import SaefEventListener
