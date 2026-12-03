@@ -1050,3 +1050,51 @@ def test_otel_exporter_reads_real_openinference_openai_attributes():
         pass
     d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
     assert mem.get_finished_spans()[0].attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
+
+
+def test_pydantic_ai_spans_through_otel_exporter_one_estimate_per_model_request():
+    pytest.importorskip("pydantic_ai")
+    pytest.importorskip("opentelemetry.sdk")
+    from pydantic_ai import Agent, InstrumentationSettings
+    from pydantic_ai.capabilities import Instrumentation
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.usage import RequestUsage
+
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from saef.integrations.otel import SaefSpanExporter
+
+    mem = InMemorySpanExporter()
+    exp = SaefSpanExporter(mem, region="eu-west-1")
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exp))
+    instrumentation = Instrumentation(settings=InstrumentationSettings(tracer_provider=provider))
+    replies = iter([
+        ModelResponse(parts=[ToolCallPart("double", {"x": 2})], model_name="gpt-4o",
+                      usage=RequestUsage(input_tokens=1200, cache_read_tokens=800, output_tokens=300, output_reasoning_tokens=100)),
+        ModelResponse(parts=[TextPart("4")], model_name="gpt-4o",
+                      usage=RequestUsage(input_tokens=1000, cache_read_tokens=500, cache_write_tokens=200, output_tokens=50)),
+        ModelResponse(parts=[TextPart("Hi")], model_name="claude-sonnet-4-5", usage=RequestUsage(input_tokens=90, output_tokens=10)),
+    ])
+    agent = Agent(FunctionModel(lambda messages, info: next(replies), model_name="gpt-4o"), capabilities=[instrumentation])
+
+    @agent.tool_plain
+    def double(x: int) -> int:
+        return 2 * x
+
+    run = agent.run_sync("Double 2")
+    agent.run_sync("Hello", model=FunctionModel(lambda messages, info: next(replies), model_name="claude-sonnet-4-5"))
+    assert run.usage.input_tokens == 2200 and run.usage.cache_read_tokens == 1300
+    chats = [s for s in mem.get_finished_spans() if "saef.co2e_g" in s.attributes]
+    expected = [
+        direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300),
+        direct(model="gpt-4o", region="eu-west-1", input_tokens=500, cached_input_tokens=500, output_tokens=50),
+        direct(model="claude-sonnet-4-5", region="eu-west-1", input_tokens=90, output_tokens=10),
+    ]
+    assert [s.attributes["saef.co2e_g"] for s in chats] == [pytest.approx(d.kg_co2e * 1000) for d in expected]
+    t = exp.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (3, 990, 1300, 360)
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o": 2, "claude-sonnet-4-5": 1}
+
