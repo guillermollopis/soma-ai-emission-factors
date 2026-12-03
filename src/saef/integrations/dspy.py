@@ -17,9 +17,35 @@ from ._base import Tracker
 from .openai import usage_from_response
 
 
+class _Entries(list):
+    def __init__(self, record):
+        super().__init__()
+        self._record = record
+
+    def append(self, entry):
+        super().append(entry)
+        self._record(entry)
+
+    def extend(self, entries):
+        for entry in entries:
+            self.append(entry)
+
+
+# dspy.track_usage() rolls a child tracker up with parent.usage_data[lm].extend(entries), not add_usage, so the
+# estimate is made where entries land in usage_data.
+class _UsageData(dict):
+    def __init__(self, record):
+        super().__init__()
+        self._record = record
+
+    def __missing__(self, lm):
+        return self.setdefault(lm, _Entries(lambda entry: self._record(lm, entry)))
+
+
 class SaefUsageTracker(UsageTracker):
-    """A dspy UsageTracker that also records one SAEF estimate per usage entry DSPy adds, which is one per provider
-    call. Calls answered from DSPy's cache add no usage and are not counted.
+    """A dspy UsageTracker that also records one SAEF estimate per usage entry DSPy adds, which is one per LM call,
+    including usage that a nested dspy.track_usage() block rolls up into it. Calls answered from DSPy's cache add no
+    usage and are not counted.
 
     region defaults to env SAEF_REGION, then 'global-average'. The model is the LM's model string, for example
     "openai/gpt-4o-mini". DSPy reports usage in the OpenAI shape: prompt_tokens includes
@@ -29,6 +55,7 @@ class SaefUsageTracker(UsageTracker):
     def __init__(self, region=None, log_path=None):
         super().__init__()
         self._tracker = Tracker(region=region, log_path=log_path)
+        self.usage_data = _UsageData(self._record)
 
     def totals(self):
         return self._tracker.totals()
@@ -42,10 +69,9 @@ class SaefUsageTracker(UsageTracker):
     def __deepcopy__(self, memo):
         return self
 
-    def add_usage(self, lm, usage_entry):
-        super().add_usage(lm, usage_entry)
+    def _record(self, lm, entry):
         try:
-            _, inp, cached, out = usage_from_response({"model": lm, "usage": usage_entry})
+            _, inp, cached, out = usage_from_response({"model": lm, "usage": entry})
         except SaefError:
             return
         if inp + cached + out > 0:

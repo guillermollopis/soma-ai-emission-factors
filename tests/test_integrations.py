@@ -1291,3 +1291,23 @@ def test_dspy_usage_tracker_counts_every_call_in_dspy_parallel():
     assert (t["calls"], t["input_tokens"], t["output_tokens"]) == (6, 600, 120)
     assert len(tracker.usage_data["openai/gpt-4o"]) == 6
 
+
+def test_dspy_usage_tracker_counts_usage_rolled_up_from_track_usage_once():
+    dspy, lm = _dspy_lm("openai/gpt-4o", {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 40})
+    from saef.integrations.dspy import SaefUsageTracker
+
+    tracker = SaefUsageTracker()
+    predict = dspy.Predict("question -> answer")
+    with dspy.context(lm=lm, usage_tracker=tracker):
+        predict(question="a")
+        with dspy.track_usage() as child:
+            predict(question="b")
+            with dspy.track_usage():
+                predict(question="c")
+    assert len(child.usage_data["openai/gpt-4o"]) == 2
+    with dspy.context(lm=lm, usage_tracker=tracker, track_usage=True):
+        predict(question="d")
+    t = tracker.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (4, 240, 160, 80)
+    assert len(tracker.usage_data["openai/gpt-4o"]) == 4
+
