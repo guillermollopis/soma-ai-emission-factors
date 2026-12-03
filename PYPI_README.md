@@ -241,7 +241,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 What is read: each model request span carries `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and `gen_ai.usage.cache_read.input_tokens`. Pydantic AI counts cache reads and cache writes inside `input_tokens` on every provider, Anthropic and Bedrock included, and reasoning tokens inside `output_tokens` (`RequestUsage` in `pydantic_ai/usage.py`). Cache reads get the cache credit, and cache writes and reasoning count as ordinary input and output. The agent run span carries the run totals under `gen_ai.aggregated_usage.*`, which the exporter does not read, so no call is counted twice. Keep `use_aggregated_usage_attribute_names` at its default for that reason.
 
-OpenAI Agents SDK, installed with `pip install "saef[openai-agents]"`. `SaefTraceProcessor` is a trace processor that records one estimate per generation span (Chat Completions and LiteLLM models) and per response span (Responses API models). Register it with `add_trace_processor(processor)` to keep the SDK's own trace export, or with `set_trace_processors([processor])` to replace it. This example answers through a mock HTTP transport so it runs offline.
+OpenAI Agents SDK, installed with `pip install "saef[openai-agents]"`. `SaefTraceProcessor` is a trace processor that records one estimate per generation span (Chat Completions and LiteLLM models) and per response span (Responses API models). Before you register it, know what the SDK already does: its default trace processor uploads every trace to OpenAI's Traces dashboard whenever it finds an OpenAI API key, for example `OPENAI_API_KEY`, with or without saef. `add_trace_processor(processor)` adds saef next to that processor and leaves the upload as it was. `set_trace_processors([processor])` makes saef the only processor, which stops the upload and also removes any other processor you registered. The example uses `set_trace_processors`, so it uploads nothing, and it answers through a mock HTTP transport so it runs offline.
 
 ```python
 import httpx
@@ -277,9 +277,9 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
-What is read: `input_tokens`, `output_tokens` and `input_tokens_details.cached_tokens` from the span's usage. The SDK copies the Responses API usage as it comes and maps Chat Completions `prompt_tokens` and `completion_tokens` to the same names (`agents/models/openai_responses.py`, `agents/models/openai_chatcompletions.py`), so `input_tokens` includes the cached tokens, which get the cache credit, and `output_tokens` includes reasoning tokens. For Responses API models the model is the served model id, for example `gpt-4o-2024-08-06`, and for Chat Completions and LiteLLM models it is the configured model name. The SDK attaches the response to its span only while `trace_include_sensitive_data` is on (the default), so with it off, Responses API calls have no model and are not counted. Nothing is counted while tracing is disabled. If you run agents through `LitellmModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
+What is read: `input_tokens`, `output_tokens` and `input_tokens_details.cached_tokens` from the span's usage. The SDK copies the Responses API usage as it comes and maps Chat Completions `prompt_tokens` and `completion_tokens` to the same names (`agents/models/openai_responses.py`, `agents/models/openai_chatcompletions.py`), so `input_tokens` includes the cached tokens, which get the cache credit, and `output_tokens` includes reasoning tokens. For Responses API models the model is the served model id, for example `gpt-4o-2024-08-06`, and for Chat Completions and LiteLLM models it is the configured model name. The SDK attaches the response to its span only while `trace_include_sensitive_data` is on (the default), so with it off, Responses API calls have no model, are not estimated, and are counted in `totals()["skipped_calls"]`. Chat Completions and LiteLLM models keep the model on their span either way. `RunHooks.on_llm_end` is no way around this: it receives the `ModelResponse` without a model name, and the agent it receives does not show a model set with `RunConfig(model=...)`. Nothing is counted while tracing is disabled. Each model call has its own span, so calls that ask for a tool, hand off to another agent, run inside a nested agent or stream are each counted once. If you run agents through `LitellmModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
 
-DSPy, installed with `pip install "saef[dspy]"`. `SaefUsageTracker` is a DSPy usage tracker. DSPy adds one usage entry to it per provider call, and it records one estimate per entry. Set it for a block with `dspy.context(usage_tracker=tracker)`, or for the whole process with `dspy.configure(usage_tracker=tracker)`. Calls answered from DSPy's cache add no usage and are not counted. This example gives `dspy.BaseLM` an offline engine. With a real model you use `dspy.LM("openai/gpt-4o")`.
+DSPy, installed with `pip install "saef[dspy]"`. `SaefUsageTracker` is a DSPy usage tracker. DSPy adds one usage entry to it per LM call, with any retried attempts that reported usage merged into that entry, and it records one estimate per entry. Set it for a block with `dspy.context(usage_tracker=tracker)`, or for the whole process with `dspy.configure(usage_tracker=tracker)`. Each call is counted once with either, with `track_usage=True` as well, inside a nested `dspy.track_usage()` block (whose usage DSPy rolls up into the tracker), and in `dspy.Parallel` worker threads, which share the tracker. Calls answered from DSPy's cache add no usage and are not counted. An error while estimating is logged and never fails the LM call. This example gives `dspy.BaseLM` an offline engine. With a real model you use `dspy.LM("openai/gpt-4o")`.
 
 ```python
 import dspy
@@ -311,30 +311,44 @@ Hi there
 
 What is read: DSPy reports usage in the OpenAI shape, `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens`. From DSPy 3.5, `prompt_tokens` includes cache reads and cache writes and `completion_tokens` includes reasoning, on every provider (`usage_dict` in `dspy/clients/call_result.py`). The model is the LM's model string, for example `openai/gpt-4o`. DSPy sends some models through LiteLLM, so if you also register the LiteLLM callback above, use only one of the two.
 
-CrewAI, installed with `pip install "saef[crewai]"`. `SaefEventListener` listens on CrewAI's event bus and records one estimate per `LLMCallCompletedEvent`, which carries the model and usage of one LLM call. Creating the listener registers it. CrewAI runs event handlers in a thread pool, so call `crewai_event_bus.flush()` before reading the totals. This example points CrewAI's native OpenAI provider at a mock HTTP transport so it runs offline.
+CrewAI, installed with `pip install "saef[crewai]"`. `SaefEventListener` listens on CrewAI's event bus and records one estimate per `LLMCallCompletedEvent`, which carries the model and usage of one LLM call. Creating the listener registers it. CrewAI runs event handlers in a thread pool, so call `crewai_event_bus.flush()` before reading the totals. This example points CrewAI's native OpenAI provider at a small server on localhost through the public `base_url` argument, so it runs offline. Set `CREWAI_DISABLE_TELEMETRY=true` as well, otherwise CrewAI tries to send its own anonymous telemetry.
 
 ```python
-import httpx
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
 from crewai import LLM, Agent, Crew, Task
 from crewai.events import crewai_event_bus
-from openai import OpenAI
 from saef.integrations.crewai import SaefEventListener
 
 listener = SaefEventListener(region="eu-west-1")
 
 
-def api(request):  # stands in for the OpenAI API so the example runs offline
-    return httpx.Response(200, json={
-        "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "gpt-4o-2024-08-06",
-        "choices": [{"index": 0, "finish_reason": "stop",
-                     "message": {"role": "assistant", "content": "Thought: done\nFinal Answer: Hi there"}}],
-        "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
-                  "prompt_tokens_details": {"cached_tokens": 800}},
-    })
+class FakeOpenAI(BaseHTTPRequestHandler):  # stands in for the OpenAI API on localhost so the example runs offline
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.dumps({
+            "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "gpt-4o-2024-08-06",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "Thought: done\nFinal Answer: Hi there"}}],
+            "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
+                      "prompt_tokens_details": {"cached_tokens": 800}},
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
 
 
-llm = LLM(model="gpt-4o", api_key="sk-offline")
-llm._client = OpenAI(api_key="sk-offline", http_client=httpx.Client(transport=httpx.MockTransport(api)))
+server = HTTPServer(("127.0.0.1", 0), FakeOpenAI)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+llm = LLM(model="gpt-4o", base_url=f"http://127.0.0.1:{server.server_port}/v1", api_key="sk-offline")
 agent = Agent(role="Greeter", goal="Greet the user", backstory="Friendly", llm=llm)
 crew = Crew(agents=[agent], tasks=[Task(description="Say hello", expected_output="A greeting", agent=agent)])
 print(crew.kickoff().raw)
@@ -350,7 +364,7 @@ Hi there
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
-What is read: the event's `model` and `usage`, normalized with `UsageMetrics.from_provider_dict` (`crewai/types/usage_metrics.py`), the function CrewAI uses for its own token totals. It puts cache reads and cache writes inside `prompt_tokens` on every provider, adding them back for Anthropic and Bedrock, which report them beside the input count. `completion_tokens` includes reasoning, Gemini thinking included. `cached_prompt_tokens` (cache reads) get the cache credit. CrewAI's own OpenTelemetry span handler reads only `prompt_tokens` or `input_tokens` (`crewai/telemetry/tracing/handlers.py`), so its spans for Gemini and Bedrock calls carry no input count, which is why saef reads the event instead. If CrewAI sends a model through LiteLLM and you also register the LiteLLM callback above, use only one of the two.
+What is read: the event's `model` and `usage`, normalized with `UsageMetrics.from_provider_dict` (`crewai/types/usage_metrics.py`), the function CrewAI uses for its own token totals. It puts cache reads and cache writes inside `prompt_tokens` on every provider, adding them back for Anthropic and Bedrock, which report them beside the input count. `completion_tokens` includes reasoning, Gemini thinking included. `cached_prompt_tokens` (cache reads) get the cache credit. CrewAI's own OpenTelemetry span handler reads only `prompt_tokens` or `input_tokens` (`crewai/telemetry/tracing/handlers.py`), so its spans for Gemini and Bedrock calls carry no input count, which is why saef reads the event instead. When CrewAI runs a tool itself inside `LLM.call`, which it does when it is given `available_functions` (agent reasoning does this), it emits that call's completed event without usage, so that call is not counted, although CrewAI's own `usage_metrics` count it. Tool-call events without usage and streaming chunk events are not counted. If CrewAI sends a model through LiteLLM and you also register the LiteLLM callback above, use only one of the two.
 
 Observability tools: OpenTelemetry (OpenLIT, OpenLLMetry), Langfuse and Helicone. These put CO2e, energy and water next to the token and cost fields your observability tool already shows. Every per-call record from the integrations now also has `energy_kwh` (facility electricity, including cooling and overhead) and `totals()` sums it. The numbers are estimates from published benchmarks and grid data, never measurements, and each one is labelled as such.
 
