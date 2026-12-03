@@ -2,12 +2,12 @@
 # Re-runs the public checks on the SAEF deposit and prints a results table.
 # Usage: bash scripts/verify_deposit.sh                  (downloads the Zenodo deposit)
 #        bash scripts/verify_deposit.sh --deposit DIR    (uses a local copy of the deposit)
-# Env:   SAEF_ZENODO_RECORD (default 24653736 = SAEF v3.6.0), PYTHON (default python3)
+# Env:   SAEF_ZENODO_RECORD (default 24785467 = SAEF v3.7.0), PYTHON (default python3)
 # Needs: python3 (3.9+) with pytest, sha256sum. Network only for the download.
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="${PYTHON:-python3}"
-RECORD="${SAEF_ZENODO_RECORD:-24653736}"
+RECORD="${SAEF_ZENODO_RECORD:-24785467}"
 SRC=""
 while [ $# -gt 0 ]; do
   case "$1" in
