@@ -1322,3 +1322,99 @@ def test_dspy_usage_tracker_error_is_logged_and_never_breaks_the_call(tmp_path, 
         assert dspy.Predict("question -> answer")(question="a").answer == "blue"
     assert "saef: could not estimate" in caplog.text
     assert len(tracker.usage_data["openai/gpt-4o"]) == 1
+
+
+def _chat(message, usage=(100, 10, 0)):
+    return {"id": "chatcmpl_x", "object": "chat.completion", "created": 0, "model": "gpt-4o-mini",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": dict({"role": "assistant"}, **message)}],
+            "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": usage[0] + usage[1],
+                      "prompt_tokens_details": {"cached_tokens": usage[2]}}}
+
+
+def test_openai_agents_processor_one_estimate_per_call_with_tools_handoff_and_streaming(agents_processor):
+    httpx = pytest.importorskip("httpx")
+    from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool, set_trace_processors
+    from openai import AsyncOpenAI
+    from saef.integrations.openai_agents import SaefTraceProcessor
+
+    def call(name, args):
+        return {"content": None, "tool_calls": [{"id": "call_" + name, "type": "function",
+                                                  "function": {"name": name, "arguments": args}}]}
+
+    replies = iter([
+        _chat(call("double", '{"x": 2}'), (1000, 20, 600)),
+        _chat(call("transfer_to_b", "{}"), (1100, 10, 0)),
+        _chat({"content": "4"}, (300, 5, 0)),
+    ])
+
+    def stream_body():
+        chunks = [{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-mini",
+                   "choices": [{"index": 0, "delta": {"role": "assistant", "content": t}, "finish_reason": None}]}
+                  for t in ("Hi", " there")]
+        chunks.append({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-mini",
+                       "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+        chunks.append({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-mini", "choices": [],
+                       "usage": {"prompt_tokens": 50, "completion_tokens": 7, "total_tokens": 57,
+                                 "prompt_tokens_details": {"cached_tokens": 20}}})
+        return "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+    def reply(request):
+        if json.loads(request.content).get("stream"):
+            return httpx.Response(200, text=stream_body(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=next(replies))
+
+    client = AsyncOpenAI(api_key="test", base_url="http://test/v1",
+                         http_client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+    processor = SaefTraceProcessor(region="eu-west-1")
+    set_trace_processors([processor])
+
+    @function_tool
+    def double(x: int) -> int:
+        return 2 * x
+
+    model = OpenAIChatCompletionsModel("gpt-4o-mini", client)
+    b = Agent(name="b", model=model)
+    a = Agent(name="a", model=model, tools=[double], handoffs=[b])
+    assert Runner.run_sync(a, "Double 2").final_output == "4"
+    t = processor.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (3, 1800, 600, 35)
+
+    async def streamed():
+        run = Runner.run_streamed(Agent(name="s", model=model), "Hello")
+        async for _ in run.stream_events():
+            pass
+        return run.final_output
+
+    processor.reset()
+    import asyncio
+    assert asyncio.run(streamed()) == "Hi there"
+    t = processor.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 30, 20, 7)
+
+
+def test_dspy_usage_tracker_module_with_two_lms_and_async_calls():
+    dspy, mini = _dspy_lm("openai/gpt-4o-mini", {"input_tokens": 100, "output_tokens": 20})
+    _, claude = _dspy_lm("anthropic/claude-sonnet-4-5", {"input_tokens": 1150, "output_tokens": 40, "cache_read_tokens": 1000,
+                                                       "cache_write_tokens": 50})
+    from saef.integrations.dspy import SaefUsageTracker
+
+    class Engine:
+        async def complete(self, request):
+            return claude.engine.complete(request)
+
+    claude = claude.copy(async_engine=Engine())
+    draft, check = dspy.Predict("question -> answer"), dspy.Predict("question -> answer")
+    draft.set_lm(mini)
+    check.set_lm(claude)
+    tracker = SaefUsageTracker(region="eu-west-1")
+
+    async def run():
+        return await check.acall(question="b")
+
+    import asyncio
+    with dspy.context(usage_tracker=tracker):
+        draft(question="a")
+        asyncio.run(run())
+    t = tracker.totals()
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"openai/gpt-4o-mini": 1, "anthropic/claude-sonnet-4-5": 1}
+    assert (t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (250, 1000, 60)
