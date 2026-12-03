@@ -10,11 +10,15 @@
 
 dspy.configure(usage_tracker=tracker) sets it for the whole process instead.
 """
+import logging
+
 from dspy.utils.usage_tracker import UsageTracker
 
 from .. import SaefError
 from ._base import Tracker
 from .openai import usage_from_response
+
+logger = logging.getLogger(__name__)
 
 
 class _Entries(list):
@@ -69,10 +73,13 @@ class SaefUsageTracker(UsageTracker):
     def __deepcopy__(self, memo):
         return self
 
+    # DSPy calls add_usage on the success path without a try, so an error here would fail the user's LM call.
     def _record(self, lm, entry):
         try:
             _, inp, cached, out = usage_from_response({"model": lm, "usage": entry})
+            if inp + cached + out > 0:
+                self._tracker.record(lm, inp, out, cached)
         except SaefError:
-            return
-        if inp + cached + out > 0:
-            self._tracker.record(lm, inp, out, cached)
+            pass
+        except Exception:
+            logger.exception("saef: could not estimate DSPy usage for %r, call not counted", lm)

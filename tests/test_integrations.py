@@ -1311,3 +1311,13 @@ def test_dspy_usage_tracker_counts_usage_rolled_up_from_track_usage_once():
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (4, 240, 160, 80)
     assert len(tracker.usage_data["openai/gpt-4o"]) == 4
 
+
+def test_dspy_usage_tracker_error_is_logged_and_never_breaks_the_call(tmp_path, caplog):
+    dspy, lm = _dspy_lm("openai/gpt-4o", {"input_tokens": 100, "output_tokens": 20})
+    from saef.integrations.dspy import SaefUsageTracker
+
+    tracker = SaefUsageTracker(log_path=str(tmp_path))
+    with dspy.context(lm=lm, usage_tracker=tracker):
+        assert dspy.Predict("question -> answer")(question="a").answer == "blue"
+    assert "saef: could not estimate" in caplog.text
+    assert len(tracker.usage_data["openai/gpt-4o"]) == 1
