@@ -1098,3 +1098,74 @@ def test_pydantic_ai_spans_through_otel_exporter_one_estimate_per_model_request(
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (3, 990, 1300, 360)
     assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o": 2, "claude-sonnet-4-5": 1}
 
+
+OPENAI_RESPONSE = {
+    "id": "resp_1", "object": "response", "created_at": 0, "status": "completed", "model": "gpt-4o-2024-08-06",
+    "output": [{"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": "Hi there", "annotations": []}]}],
+    "parallel_tool_calls": True, "tool_choice": "auto", "tools": [],
+    "usage": {"input_tokens": 1200, "output_tokens": 300, "total_tokens": 1500,
+              "input_tokens_details": {"cached_tokens": 800}, "output_tokens_details": {"reasoning_tokens": 100}},
+}
+OPENAI_CHAT = {
+    "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "gpt-4o-mini-2024-07-18",
+    "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hi"}}],
+    "usage": {"prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200,
+              "prompt_tokens_details": {"cached_tokens": 600}, "completion_tokens_details": {"reasoning_tokens": 50}},
+}
+
+
+@pytest.fixture
+def agents_processor():
+    pytest.importorskip("agents")
+    httpx = pytest.importorskip("httpx")
+    from agents import set_trace_processors
+    from agents.tracing.processors import default_processor
+    from openai import AsyncOpenAI
+    from saef.integrations.openai_agents import SaefTraceProcessor
+
+    def reply(request):
+        return httpx.Response(200, json=OPENAI_RESPONSE if request.url.path.endswith("/responses") else OPENAI_CHAT)
+
+    client = AsyncOpenAI(api_key="test", base_url="http://test/v1",
+                         http_client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+    processor = SaefTraceProcessor(region="eu-west-1")
+    set_trace_processors([processor])
+    yield processor, client
+    set_trace_processors([default_processor()])
+
+
+def test_openai_agents_processor_reads_responses_and_chat_completions_models(agents_processor, tmp_path):
+    from agents import Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel, Runner
+
+    processor, client = agents_processor
+    Runner.run_sync(Agent(name="a", model=OpenAIResponsesModel("gpt-4o", client)), "Hello")
+    Runner.run_sync(Agent(name="b", model=OpenAIChatCompletionsModel("gpt-4o-mini", client)), "Hello")
+    t = processor.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
+    responses = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    chat = direct(model="gpt-4o-mini", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    assert t["by_model"]["gpt-4o-2024-08-06"]["kg_co2e"] == responses.kg_co2e
+    assert t["by_model"]["gpt-4o-mini"]["kg_co2e"] == chat.kg_co2e
+    assert t["kg_co2e"] == pytest.approx(responses.kg_co2e + chat.kg_co2e)
+
+
+def test_openai_agents_processor_skips_response_span_without_model_and_logs(agents_processor, tmp_path):
+    from agents import Agent, OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig, Runner, set_trace_processors
+    from saef.integrations.openai_agents import SaefTraceProcessor
+
+    _, client = agents_processor
+    log = tmp_path / "saef.jsonl"
+    processor = SaefTraceProcessor(log_path=str(log))
+    set_trace_processors([processor])
+    private = RunConfig(trace_include_sensitive_data=False)
+    Runner.run_sync(Agent(name="a", model=OpenAIResponsesModel("gpt-4o", client)), "Hello", run_config=private)
+    Runner.run_sync(Agent(name="b", model=OpenAIChatCompletionsModel("gpt-4o-mini", client)), "Hello", run_config=private)
+    t = processor.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 600, 200)
+    line = json.loads(log.read_text())
+    assert line["region_id"] == "global-average"
+    assert line["model"] == "gpt-4o-mini" and line["span_id"].startswith("span_") and line["trace_id"].startswith("trace_")
+    processor.reset()
+    assert processor.totals()["calls"] == 0
+
