@@ -65,6 +65,11 @@ class Tracker:
                 return estimate(region=self.region, provider=self.provider, **kw)
             raise
 
+    def skip(self):
+        """Count a call that had token usage but could not be estimated, for example because its model is unknown."""
+        with self._lock:
+            self._skipped += 1
+
     def record(self, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, provider=None, extra=None,
                cost=None, cost_currency="USD"):
         """Estimate one call, add it to the totals and return a plain dict, or None if the model is out of scope.
@@ -76,8 +81,7 @@ class Tracker:
         try:
             e = self._estimate(model, input_tokens, output_tokens, cached_input_tokens, region, provider)
         except SaefError:
-            with self._lock:
-                self._skipped += 1
+            self.skip()
             return None
         out = {
             "model": model,

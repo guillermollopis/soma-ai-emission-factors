@@ -1163,6 +1163,7 @@ def test_openai_agents_processor_skips_response_span_without_model_and_logs(agen
     Runner.run_sync(Agent(name="b", model=OpenAIChatCompletionsModel("gpt-4o-mini", client)), "Hello", run_config=private)
     t = processor.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 600, 200)
+    assert t["skipped_calls"] == 1
     line = json.loads(log.read_text())
     assert line["region_id"] == "global-average"
     assert line["model"] == "gpt-4o-mini" and line["span_id"].startswith("span_") and line["trace_id"].startswith("trace_")

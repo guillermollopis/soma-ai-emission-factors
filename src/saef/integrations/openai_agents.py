@@ -30,8 +30,9 @@ class SaefTraceProcessor(TracingProcessor):
 
     region defaults to env SAEF_REGION, then 'global-average'. Usage follows the Responses API: input_tokens
     includes input_tokens_details.cached_tokens, which get the cache credit, and output_tokens includes reasoning
-    tokens. Response spans carry the model only when the run keeps trace_include_sensitive_data on (the default).
-    Spans without a model or without token usage are not counted, and nothing is counted when tracing is disabled."""
+    tokens. Response spans carry the model only when the run keeps trace_include_sensitive_data on (the default), so
+    with it off Responses API calls are not estimated and are counted in totals()["skipped_calls"]. Spans without
+    token usage are not counted, and nothing is counted when tracing is disabled."""
 
     def __init__(self, region=None, log_path=None):
         self._tracker = Tracker(region=region, log_path=log_path)
@@ -47,11 +48,12 @@ class SaefTraceProcessor(TracingProcessor):
         if not isinstance(data, (GenerationSpanData, ResponseSpanData)):
             return
         model, usage = _model(data), getattr(data, "usage", None) or {}
-        if not isinstance(model, str) or not model:
-            return
         inp, out = _num(usage.get("input_tokens")), _num(usage.get("output_tokens"))
         cached = min(_num((usage.get("input_tokens_details") or {}).get("cached_tokens")), inp)
         if inp + out <= 0:
+            return
+        if not isinstance(model, str) or not model:
+            self._tracker.skip()
             return
         self._tracker.record(
             model, inp - cached, out, cached, extra={"trace_id": span.trace_id, "span_id": span.span_id},
