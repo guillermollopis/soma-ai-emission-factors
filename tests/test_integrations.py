@@ -51,6 +51,152 @@ def test_missing_usage_and_model():
     assert estimate_from_response(NS(usage=NS(prompt_tokens=1, completion_tokens=1)), model="gpt-4o").kg_co2e > 0
 
 
+GEMINI_REST = {
+    "modelVersion": "gemini-2.5-flash",
+    "usageMetadata": {"promptTokenCount": 1000, "cachedContentTokenCount": 600, "candidatesTokenCount": 200,
+                      "thoughtsTokenCount": 300, "toolUsePromptTokenCount": 50, "totalTokenCount": 1550},
+}
+
+
+def test_gemini_rest_dict():
+    """promptTokenCount includes the cached content, thoughts and tool-use prompt tokens sit outside the prompt and
+    candidate counts (totalTokenCount = prompt + tool-use prompt + thoughts + candidates).
+    https://aistudio.google.com/api-reference/generate-content (UsageMetadata)"""
+    assert usage_from_response(GEMINI_REST) == ("gemini-2.5-flash", 450, 600, 500)
+    e = estimate_from_response(GEMINI_REST, region="eu-west-1")
+    d = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=450, cached_input_tokens=600, output_tokens=500)
+    assert e.kg_co2e == d.kg_co2e
+    no_cache = {"modelVersion": "gemini-2.0-flash-001", "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 3}}
+    assert usage_from_response(no_cache) == ("gemini-2.0-flash-001", 8, 0, 3)
+
+
+def test_gemini_real_sdk_response_and_its_json():
+    types = pytest.importorskip("google.genai.types")
+    resp = types.GenerateContentResponse(
+        model_version="gemini-2.5-flash",
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=1000, cached_content_token_count=600, candidates_token_count=200,
+            thoughts_token_count=300, tool_use_prompt_token_count=50, total_token_count=1550),
+    )
+    assert usage_from_response(resp) == ("gemini-2.5-flash", 450, 600, 500)
+    assert usage_from_response(resp.model_dump(mode="json", by_alias=True, exclude_none=True)) == ("gemini-2.5-flash", 450, 600, 500)
+    assert usage_from_response(resp.model_dump()) == ("gemini-2.5-flash", 450, 600, 500)
+
+
+def test_usage_metadata_without_gemini_counts_is_not_read_as_gemini():
+    with pytest.raises(saef.SaefError, match="no usage block"):
+        usage_from_response(NS(model="gpt-4o", usage_metadata={"input_tokens": 5, "output_tokens": 1}))
+
+
+BEDROCK = {
+    "output": {"message": {"role": "assistant", "content": [{"text": "hi"}]}},
+    "stopReason": "end_turn",
+    "usage": {"inputTokens": 100, "outputTokens": 40, "totalTokens": 1140, "cacheReadInputTokens": 800, "cacheWriteInputTokens": 200},
+    "metrics": {"latencyMs": 900},
+}
+
+
+def test_bedrock_converse_dict_needs_model():
+    """inputTokens excludes cache reads and writes: total input = inputTokens + cacheReadInputTokens +
+    cacheWriteInputTokens. https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"""
+    assert usage_from_response(BEDROCK) == (None, 300, 800, 40)
+    with pytest.raises(saef.SaefError, match="pass model="):
+        estimate_from_response(BEDROCK)
+    model = "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    e = estimate_from_response(BEDROCK, model=model, region="eu-west-1")
+    d = direct(model=model, region="eu-west-1", input_tokens=300, cached_input_tokens=800, output_tokens=40)
+    assert e.kg_co2e == d.kg_co2e
+    assert usage_from_response({"usage": {"inputTokens": 7, "outputTokens": 2, "totalTokens": 9}}) == (None, 7, 0, 2)
+
+
+def test_bedrock_converse_stream_metadata_event():
+    event = {"metadata": {"usage": BEDROCK["usage"], "metrics": {"latencyMs": 900}}}
+    assert usage_from_response(event) == (None, 300, 800, 40)
+
+
+def test_bedrock_shapes_match_real_botocore_model():
+    botocore_session = pytest.importorskip("botocore.session")
+    sm = botocore_session.get_session().get_service_model("bedrock-runtime")
+    assert {"inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens"} <= set(sm.shape_for("TokenUsage").members)
+    assert "usage" in sm.shape_for("ConverseResponse").members and "model" not in sm.shape_for("ConverseResponse").members
+    assert sm.shape_for("ConverseStreamOutput").members["metadata"].name == "ConverseStreamMetadataEvent"
+    assert "usage" in sm.shape_for("ConverseStreamMetadataEvent").members
+
+
+def test_mistral_real_sdk_response():
+    models = pytest.importorskip("mistralai.client.models")
+    resp = models.ChatCompletionResponse(
+        id="x", object="chat.completion", model="mistral-small-latest", created=0, choices=[],
+        usage=models.UsageInfo(prompt_tokens=120, completion_tokens=30, total_tokens=150,
+                               prompt_tokens_details=models.PromptTokensDetails(cached_tokens=20)),
+    )
+    assert usage_from_response(resp) == ("mistral-small-latest", 100, 20, 30)
+    assert usage_from_response(resp.model_dump()) == ("mistral-small-latest", 100, 20, 30)
+
+
+COHERE = {
+    "id": "c14c80c3", "finish_reason": "COMPLETE",
+    "message": {"role": "assistant", "content": [{"type": "text", "text": "hi"}]},
+    "usage": {"billed_units": {"input_tokens": 5, "output_tokens": 418}, "tokens": {"input_tokens": 71, "output_tokens": 418}},
+}
+
+
+def test_cohere_v2_reads_processed_tokens_and_needs_model():
+    """usage.tokens.input_tokens is "the number of tokens used as input to the model", billed_units.input_tokens "the
+    number of billed input tokens", 5 against 71 in the docs' example. https://docs.cohere.com/reference/chat"""
+    assert usage_from_response(COHERE) == (None, 71, 0, 418)
+    assert usage_from_response({"usage": {"billed_units": {"input_tokens": 5, "output_tokens": 9}}}) == (None, 5, 0, 9)
+    with pytest.raises(saef.SaefError, match="pass model="):
+        estimate_from_response(COHERE)
+    assert estimate_from_response(COHERE, model="command-a-03-2025").model_class == "C"
+
+
+def test_cohere_real_sdk_response():
+    cohere = pytest.importorskip("cohere")
+    resp = cohere.V2ChatResponse(
+        id="x", finish_reason="COMPLETE", message=cohere.AssistantMessageResponse(role="assistant", content=[]),
+        usage=cohere.Usage(billed_units=cohere.UsageBilledUnits(input_tokens=5, output_tokens=418),
+                           tokens=cohere.UsageTokens(input_tokens=71, output_tokens=418), cached_tokens=0),
+    )
+    assert usage_from_response(resp) == (None, 71, 0, 418)
+
+
+def test_openai_stream_usage_chunk_real_sdk():
+    chunk_mod = pytest.importorskip("openai.types.chat")
+    from openai.types import CompletionUsage
+    from openai.types.completion_usage import PromptTokensDetails
+    chunk = chunk_mod.ChatCompletionChunk(
+        id="x", object="chat.completion.chunk", created=0, model="gpt-4o-mini-2024-07-18", choices=[],
+        usage=CompletionUsage(prompt_tokens=900, completion_tokens=100, total_tokens=1000,
+                              prompt_tokens_details=PromptTokensDetails(cached_tokens=512)),
+    )
+    assert usage_from_response(chunk) == ("gpt-4o-mini-2024-07-18", 388, 512, 100)
+
+
+def test_anthropic_message_delta_with_and_without_input_tokens():
+    """message_delta usage is cumulative and carries input and cache counts only on recent API versions.
+    https://platform.claude.com/docs/en/build-with-claude/streaming"""
+    delta = {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+             "usage": {"input_tokens": 10682, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 510}}
+    assert usage_from_response(delta) == (None, 10682, 0, 510)
+    with pytest.raises(saef.SaefError, match="pass model="):
+        estimate_from_response(delta)
+    assert estimate_from_response(delta, model="claude-sonnet-4-5").kg_co2e > 0
+    with pytest.raises(saef.SaefError, match="final message"):
+        usage_from_response({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 15}})
+
+
+def test_anthropic_message_delta_real_sdk():
+    pytest.importorskip("anthropic")
+    from anthropic.types import MessageDeltaUsage, RawMessageDeltaEvent
+    from anthropic.types.raw_message_delta_event import Delta
+    ev = RawMessageDeltaEvent(type="message_delta", delta=Delta(stop_reason="end_turn"),
+                              usage=MessageDeltaUsage(input_tokens=100, output_tokens=40, cache_read_input_tokens=300, cache_creation_input_tokens=50))
+    assert usage_from_response(ev) == (None, 150, 300, 40)
+    with pytest.raises(saef.SaefError, match="final message"):
+        usage_from_response(RawMessageDeltaEvent(type="message_delta", delta=Delta(stop_reason="end_turn"), usage=MessageDeltaUsage(output_tokens=15)))
+
+
 def test_default_region_from_env(monkeypatch):
     monkeypatch.setenv("SAEF_REGION", "eu-west-1")
     assert Tracker().region == "eu-west-1"
