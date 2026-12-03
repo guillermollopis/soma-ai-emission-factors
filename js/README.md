@@ -44,12 +44,17 @@ const e = estimateFromResponse(resp, { region: "eu-west-1" });
 console.log(e.kgCo2e, e.kgCo2eHighCase, e.litres);
 ```
 
-No SDK import is needed, so the same call works on OpenAI Chat Completions, OpenAI Responses and Anthropic Messages objects, or the same shapes as plain objects. OpenAI counts cached tokens inside the prompt total. Anthropic reports cache reads and cache writes beside `input_tokens`. Cache reads get the cache credit and cache writes count as ordinary input.
+No SDK import is needed, so the same call works on OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini (`@google/genai` or the REST and Vertex AI JSON), AWS Bedrock Converse, Mistral and Cohere v2 chat responses, or the same shapes as plain objects. Both the snake_case JSON and the camelCase objects of the Mistral and Cohere TypeScript SDKs are read. OpenAI, Mistral and Gemini count cached tokens inside the prompt total. Anthropic and Bedrock report cache reads and cache writes beside the input count. Cache reads get the cache credit and cache writes count as ordinary input. Gemini thinking tokens count as output and Gemini tool-use prompt tokens as input, because Gemini reports both outside its prompt and candidate counts. Cohere is read from `usage.tokens`, the tokens the model processed, and its cached tokens get no cache credit, because the API does not say which count they sit in. Bedrock Converse and Cohere responses carry no model id, so pass it as `model`.
 
 ```ts
 const msg = await anthropic.messages.create({ model: "claude-sonnet-4-5", max_tokens: 512, messages });
 const e = estimateFromResponse(msg, { region: "eu-west-1" });
+
+const out = await bedrock.send(new ConverseCommand({ modelId, messages }));
+const b = estimateFromResponse(out, { model: modelId, region: "eu-west-1" });
 ```
+
+Streams. Pass the one event that carries the usage of the whole call. For OpenAI Chat Completions that is the last chunk of a stream created with `stream_options: { include_usage: true }`. For the OpenAI Responses API pass `event.response` from the `response.completed` event. For Gemini pass the last chunk. For Bedrock ConverseStream pass the `metadata` event with `model`. For Anthropic pass `await stream.finalMessage()`, or the last `message_delta` event with `model` when its usage has `input_tokens`.
 
 Running totals per model:
 

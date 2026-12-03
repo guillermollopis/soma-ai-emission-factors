@@ -143,30 +143,74 @@ export interface Usage {
 }
 
 type Obj = Record<string, unknown>;
-const get = (o: unknown, name: string): unknown =>
-  o === null || o === undefined || typeof o !== "object" ? undefined : (o as Obj)[name];
-const num = (o: unknown, name: string): number => {
-  const v = get(o, name);
+const get = (o: unknown, ...names: string[]): unknown => {
+  if (o === null || o === undefined || typeof o !== "object") return undefined;
+  for (const name of names) {
+    const v = (o as Obj)[name];
+    if (!isNil(v)) return v;
+  }
+  return undefined;
+};
+const num = (o: unknown, ...names: string[]): number => {
+  const v = get(o, ...names);
   return typeof v === "number" ? v : 0;
 };
-const has = (o: unknown, name: string): boolean => !isNil(get(o, name));
+const has = (o: unknown, ...names: string[]): boolean => !isNil(get(o, ...names));
+
+const AI_SDK = "usage looks like a Vercel AI SDK usage object, not Bedrock Converse, use saefMiddleware or pass its token counts to estimate()";
+const NO_MODEL = "response has no model, pass model (Bedrock Converse, Cohere and Anthropic message_delta responses never carry one)";
 
 /**
- * Returns the uncached input, cached input and output tokens of an OpenAI Chat Completions, OpenAI Responses or
- * Anthropic Messages response. OpenAI counts cached tokens inside the prompt total. Anthropic reports cache reads
- * and cache writes beside input_tokens. Cache writes are treated as ordinary uncached input and only cache reads
- * get the cache credit.
+ * Returns the uncached input, cached input and output tokens of an OpenAI Chat Completions or Responses, Anthropic
+ * Messages, Google Gemini, AWS Bedrock Converse, Mistral or Cohere v2 chat response, or of the usage-bearing stream
+ * chunk of OpenAI, Anthropic, Gemini or Bedrock. OpenAI, Mistral and Gemini count cached tokens inside the prompt
+ * total. Anthropic and Bedrock report cache reads and cache writes beside the input count. Cache writes are treated
+ * as ordinary uncached input and only cache reads get the cache credit. Gemini thoughts are added to output and
+ * tool-use prompt tokens to input, because Gemini reports both outside the prompt and candidate counts. Cohere is
+ * read from usage.tokens, the tokens the model processed, with usage.billed_units as the fallback. Bedrock Converse
+ * and Cohere responses carry no model.
  */
 export function usageFromResponse(resp: unknown): Usage {
-  const usage = get(resp, "usage");
+  const meta = get(resp, "usageMetadata", "usage_metadata");
+  if (has(meta, "promptTokenCount", "prompt_token_count")) {
+    const prompt = num(meta, "promptTokenCount", "prompt_token_count");
+    const cached = num(meta, "cachedContentTokenCount", "cached_content_token_count");
+    const tool = num(meta, "toolUsePromptTokenCount", "tool_use_prompt_token_count");
+    return {
+      model: (get(resp, "modelVersion", "model_version") as string | undefined) ?? null,
+      inputTokens: Math.max(prompt - cached, 0) + tool,
+      cachedInputTokens: cached,
+      outputTokens: num(meta, "candidatesTokenCount", "candidates_token_count") + num(meta, "thoughtsTokenCount", "thoughts_token_count"),
+    };
+  }
+  const usage = get(resp, "usage") ?? get(get(resp, "metadata"), "usage");
   if (isNil(usage)) throw new SaefError("response has no usage block");
   const model = (get(resp, "model") as string | undefined) ?? null;
-  if (has(usage, "prompt_tokens")) {
-    const prompt = num(usage, "prompt_tokens");
-    const cached = num(get(usage, "prompt_tokens_details"), "cached_tokens");
-    return { model, inputTokens: Math.max(prompt - cached, 0), cachedInputTokens: cached, outputTokens: num(usage, "completion_tokens") };
+  if (has(usage, "prompt_tokens", "promptTokens")) {
+    const prompt = num(usage, "prompt_tokens", "promptTokens");
+    const cached = num(get(usage, "prompt_tokens_details", "promptTokensDetails"), "cached_tokens", "cachedTokens");
+    return { model, inputTokens: Math.max(prompt - cached, 0), cachedInputTokens: cached, outputTokens: num(usage, "completion_tokens", "completionTokens") };
   }
-  if (!has(usage, "input_tokens")) throw new SaefError("usage has neither prompt_tokens nor input_tokens");
+  if (has(usage, "inputTokens")) {
+    if (typeof get(usage, "inputTokens") !== "number" || has(usage, "cachedInputTokens", "inputTokenDetails")) throw new SaefError(AI_SDK);
+    return {
+      model,
+      inputTokens: num(usage, "inputTokens") + num(usage, "cacheWriteInputTokens"),
+      cachedInputTokens: num(usage, "cacheReadInputTokens"),
+      outputTokens: num(usage, "outputTokens"),
+    };
+  }
+  for (const counts of [get(usage, "tokens"), get(usage, "billed_units", "billedUnits")]) {
+    if (has(counts, "input_tokens", "inputTokens", "output_tokens", "outputTokens")) {
+      return { model, inputTokens: num(counts, "input_tokens", "inputTokens"), cachedInputTokens: 0, outputTokens: num(counts, "output_tokens", "outputTokens") };
+    }
+  }
+  if (!has(usage, "input_tokens")) {
+    if (get(resp, "type") === "message_delta") {
+      throw new SaefError("message_delta usage has no input_tokens, pass the final message from the stream instead");
+    }
+    throw new SaefError("usage has neither prompt_tokens nor input_tokens");
+  }
   const inp = num(usage, "input_tokens");
   const out = num(usage, "output_tokens");
   const details = get(usage, "input_tokens_details");
@@ -191,11 +235,11 @@ export interface ResponseOptions {
   model?: string;
 }
 
-/** Estimate for one OpenAI or Anthropic response object (or the same shape as a plain object). */
+/** Estimate for one response object (or the same shape as a plain object), see usageFromResponse. */
 export function estimateFromResponse(resp: unknown, opts: ResponseOptions = {}): Estimate {
   const u = usageFromResponse(resp);
   const model = opts.model || u.model;
-  if (!model) throw new SaefError("response has no model, pass model");
+  if (!model) throw new SaefError(NO_MODEL);
   return estimate({
     model,
     region: opts.region || defaultRegion(),
@@ -311,11 +355,11 @@ export class Tracker {
     return e;
   }
 
-  /** Same as add(), reading the usage from an OpenAI or Anthropic response object. */
+  /** Same as add(), reading the usage from a response object, see usageFromResponse. */
   addResponse(resp: unknown, opts: ResponseOptions = {}): Estimate | null {
     const u = usageFromResponse(resp);
     const model = opts.model || u.model;
-    if (!model) throw new SaefError("response has no model, pass model");
+    if (!model) throw new SaefError(NO_MODEL);
     return this.add({
       model,
       inputTokens: u.inputTokens,

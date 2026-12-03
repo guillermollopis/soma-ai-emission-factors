@@ -284,6 +284,22 @@ saef.estimated True
 
 What is read: `gen_ai.response.model`, then `gen_ai.request.model`; `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, or the older `gen_ai.usage.prompt_tokens` and `gen_ai.usage.completion_tokens` that older instrumentation versions write; `gen_ai.usage.cache_read.input_tokens` (or the underscore form `gen_ai.usage.cache_read_input_tokens`). The conventions count cached tokens inside the input total, so cache reads are subtracted from it to get the cache credit. OpenLIT's Anthropic instrumentation passes Anthropic's own input count through, which excludes the cache, so for those spans cache reads are added instead, and cache writes (`gen_ai.usage.cache_creation.input_tokens` or `cache_write`) count as ordinary input. Pass `input_includes_cache=` a function of the span to override the rule. A span's own `cloud.region` is used when SAEF knows it, with the cloud taken from `gen_ai.provider.name` (for example `aws.bedrock`). The resource's `cloud.region` is not used, because it says where your service runs, not where the model runs.
 
+Arize Phoenix and OpenInference, installed with `pip install "saef[otel]" arize-phoenix-otel openinference-instrumentation-openai`. The same exporter reads spans written with the OpenInference conventions, so the estimate shows up per trace in Phoenix. Wrap the OTLP exporter that Phoenix uses and register it yourself:
+
+```python
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from saef.integrations.otel import SaefSpanExporter
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(SaefSpanExporter(OTLPSpanExporter("http://localhost:6006/v1/traces"), region="eu-west-1")))
+OpenAIInstrumentor().instrument(tracer_provider=provider)
+```
+
+Only spans with `openinference.span.kind` set to `LLM` are estimated, from `llm.response.model_name`, `llm.model_name` or `llm.request.model_name`, `llm.token_count.prompt`, `llm.token_count.completion` and `llm.token_count.prompt_details.cache_read` (`cache_write` is added as ordinary input only when the prompt count excludes the cache). The OpenInference spec counts cache tokens inside `llm.token_count.prompt`, so cache reads are subtracted from it, as for the GenAI names. `llm.provider` (for example `aws`) selects the cloud for a span's `cloud.region`. When a span has both conventions the GenAI attributes are used. EMBEDDING, CHAIN, TOOL and other span kinds pass through unchanged. The `saef.*` attributes are estimates, never measurements.
+
 | attribute | type | meaning |
 |---|---|---|
 | `saef.co2e_g` | double | central estimate, grams CO2e, location-based |
@@ -352,7 +368,9 @@ With the OpenAI client pointed at the Helicone gateway, `raw = client.chat.compl
 
 All figures are estimates from token counts, not measurements.
 
-Response objects, with no extra install and no SDK import. `estimate_from_response` reads OpenAI Chat Completions, OpenAI Responses and Anthropic Messages objects, or the same shapes as dicts. Cache reads get the cache credit and cache writes count as ordinary input.
+Response objects, with no extra install and no SDK import. `estimate_from_response` reads OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini (the `google-genai` `GenerateContentResponse` or the REST and Vertex AI JSON), AWS Bedrock Converse, Mistral and Cohere v2 chat responses, or the same shapes as dicts. Cache reads get the cache credit and cache writes count as ordinary input. Gemini thinking tokens count as output and Gemini tool-use prompt tokens as input, because Gemini reports both outside its prompt and candidate counts. Cohere is read from `usage.tokens`, the tokens the model processed, which can be far more than `usage.billed_units`. Cohere cached tokens get no cache credit, because the API does not say which count they sit in. Bedrock Converse and Cohere responses carry no model id, so pass it as `model=`.
+
+Streams. Pass the one event that carries the usage of the whole call. For OpenAI Chat Completions that is the last chunk of a stream created with `stream_options={"include_usage": True}`. For the OpenAI Responses API pass `event.response` from the `response.completed` event. For Gemini pass the last chunk. For Bedrock ConverseStream pass the `metadata` event with `model=`. For Anthropic pass `stream.get_final_message()`, or the last `message_delta` event with `model=` when its usage has `input_tokens`.
 
 ```python
 from types import SimpleNamespace
@@ -476,7 +494,7 @@ Never multiply a billed token count by an inference footprint. At the default mi
 
 - An unmapped identifier is assigned class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music, OCR and fine-tuning jobs are out of scope.
 - Non-text and out-of-scope rows win over any text-model row that also matches, so a name like `gpt-4o-mini-transcribe` never receives a text class. Bedrock camelCase names such as `TitanEmbeddingV2-Text` are split at case boundaries before matching.
-- Token basis. Cache-write tokens (Anthropic `cache_creation_input_tokens`, Bedrock `cacheWriteInputTokens`) count as uncached input, weight W_in. Reasoning and thinking tokens count as output. OpenAI, Anthropic and Bedrock already include them in billed output, so add nothing. Gemini reports `thoughtsTokenCount` separately from `candidatesTokenCount`, so add it to output.
+- Token basis. Cache-write tokens (Anthropic `cache_creation_input_tokens`, Bedrock `cacheWriteInputTokens`) count as uncached input, weight W_in. Reasoning and thinking tokens count as output. OpenAI, Anthropic and Bedrock already include them in billed output, so add nothing. Gemini reports `thoughtsTokenCount` separately from `candidatesTokenCount`, so add it to output. Gemini counts cached content inside `promptTokenCount` (`cachedContentTokenCount` is that part) and reports `toolUsePromptTokenCount` outside it, so add the tool-use prompt tokens to uncached input. Bedrock `inputTokens` excludes both cache reads and cache writes.
 - Unknown or global regions use the global-average grid. Water has no fallback, and covers 17 regions only.
 - Each result carries a conservative high case. A development line is reported separately and never added to a total.
 - Six significant figures are arithmetic, not evidence. The inputs support about two. Report the central value with the high case.

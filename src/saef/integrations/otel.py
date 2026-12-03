@@ -1,7 +1,7 @@
 """OpenTelemetry span exporter that adds SAEF carbon, energy and water estimates to GenAI spans.
 
 Works with any instrumentation that writes the GenAI token attributes (OpenLIT, OpenLLMetry, the opentelemetry-python
-contrib GenAI instrumentations), wherever the spans go (Langfuse, OpenLIT, any OTLP backend). Wrap the exporter you
+contrib GenAI instrumentations) or the OpenInference ones (Arize Phoenix, openinference-instrumentation-*), wherever the spans go (Langfuse, OpenLIT, any OTLP backend). Wrap the exporter you
 already use:
 
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -31,7 +31,13 @@ CACHE_WRITE_KEYS = (
     "gen_ai.usage.cache_creation_input_tokens",
 )
 MODEL_KEYS = ("gen_ai.response.model", "gen_ai.request.model")
-PROVIDER_KEYS = ("gen_ai.provider.name", "gen_ai.system")
+PROVIDER_KEYS = ("gen_ai.provider.name", "gen_ai.system", "llm.provider", "llm.system")
+OI_KIND_KEY = "openinference.span.kind"
+OI_INPUT_KEYS = ("llm.token_count.prompt",)
+OI_OUTPUT_KEYS = ("llm.token_count.completion",)
+OI_CACHE_READ_KEYS = ("llm.token_count.prompt_details.cache_read",)
+OI_CACHE_WRITE_KEYS = ("llm.token_count.prompt_details.cache_write",)
+OI_MODEL_KEYS = ("llm.response.model_name", "llm.model_name", "llm.request.model_name")
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
 MARKER = "saef.co2e_g"
 
@@ -50,20 +56,31 @@ def _count(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0
 
 
-def usage_from_attributes(attrs, input_includes_cache=True):
-    """(model, uncached_input, cached_input, output) from GenAI span attributes, or None without a model or tokens.
+# OpenInference spec/spans/llm.md lines 98-101: prompt_details.* are sub-counts of llm.token_count.prompt, and
+# instrumentations fold cache tokens into it, so cached input is handled as for the GenAI conventions.
+def _keys(attrs):
+    if attrs.get(OI_KIND_KEY) == "LLM" and _first(attrs, MODEL_KEYS) is None:
+        return OI_MODEL_KEYS, OI_INPUT_KEYS, OI_OUTPUT_KEYS, OI_CACHE_READ_KEYS, OI_CACHE_WRITE_KEYS
+    return MODEL_KEYS, INPUT_KEYS, OUTPUT_KEYS, CACHE_READ_KEYS, CACHE_WRITE_KEYS
 
-    The current names are read first, then the older prompt/completion names that some instrumentations still write.
-    The semantic conventions count cache reads and writes inside the input total, so cache reads are subtracted from
-    it. With input_includes_cache=False the input total is taken as uncached and cache writes are added to it."""
-    model = _first(attrs, MODEL_KEYS)
-    inp, out = _count(_first(attrs, INPUT_KEYS)), _count(_first(attrs, OUTPUT_KEYS))
-    read = _count(_first(attrs, CACHE_READ_KEYS))
+
+def usage_from_attributes(attrs, input_includes_cache=True):
+    """(model, uncached_input, cached_input, output) from span attributes, or None without a model or tokens.
+
+    GenAI names are read first: the current names, then the older prompt/completion names that some instrumentations
+    still write. A span without a GenAI model whose openinference.span.kind is LLM is read with the OpenInference
+    names instead. Both conventions count cache reads and writes inside the input total, so cache reads are
+    subtracted from it. With input_includes_cache=False the input total is taken as uncached and cache writes are
+    added to it."""
+    model_keys, input_keys, output_keys, read_keys, write_keys = _keys(attrs)
+    model = _first(attrs, model_keys)
+    inp, out = _count(_first(attrs, input_keys)), _count(_first(attrs, output_keys))
+    read = _count(_first(attrs, read_keys))
     if input_includes_cache:
         read = min(read, inp)
         inp -= read
     else:
-        inp += _count(_first(attrs, CACHE_WRITE_KEYS))
+        inp += _count(_first(attrs, write_keys))
     if not isinstance(model, str) or not model or inp + read + out <= 0:
         return None
     return model, inp, read, out
@@ -79,7 +96,8 @@ def input_includes_cache(span):
     scope = span.instrumentation_scope
     if scope is not None and scope.name.startswith("openlit") and _first(attrs, PROVIDER_KEYS) == "anthropic":
         return False
-    return _count(_first(attrs, CACHE_READ_KEYS)) <= _count(_first(attrs, INPUT_KEYS))
+    _, input_keys, _, read_keys, _ = _keys(attrs)
+    return _count(_first(attrs, read_keys)) <= _count(_first(attrs, input_keys))
 
 
 def _cloud_provider(attrs):
@@ -128,6 +146,9 @@ class _EnrichedSpan(ReadableSpan):
 
 class SaefSpanExporter(SpanExporter):
     """Wraps a SpanExporter and adds saef.* estimate attributes to every span with a model and token usage.
+
+    Spans written with the OpenInference conventions are read when openinference.span.kind is LLM and no GenAI model
+    is present; GenAI attributes win when both are on a span. Other OpenInference span kinds pass through.
 
     region defaults to env SAEF_REGION, then 'global-average'. A span's own cloud.region attribute is used when SAEF
     knows it (the cloud provider is taken from gen_ai.provider.name, for example aws.bedrock), otherwise the default.
