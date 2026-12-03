@@ -1220,3 +1220,59 @@ def test_dspy_usage_tracker_skips_cache_hits_and_empty_usage(monkeypatch, tmp_pa
     assert (t["calls"], t["input_tokens"], t["output_tokens"]) == (1, 100, 20)
     assert t["by_model"]["openai/gpt-4o-mini"]["kg_co2e"] == direct(model="openai/gpt-4o-mini", region="global-average", input_tokens=100, output_tokens=20).kg_co2e
 
+
+@pytest.fixture
+def crewai_listener(monkeypatch):
+    for k, v in (("CREWAI_DISABLE_TELEMETRY", "true"), ("CREWAI_TRACING_ENABLED", "false"), ("CREWAI_DISABLE_VERSION_CHECK", "true")):
+        monkeypatch.setenv(k, v)
+    pytest.importorskip("crewai")
+    from crewai.events import crewai_event_bus
+    from saef.integrations.crewai import SaefEventListener
+
+    with crewai_event_bus.scoped_handlers():
+        yield crewai_event_bus, SaefEventListener(region="eu-west-1")
+
+
+def test_crewai_listener_real_crew_with_openai_provider(crewai_listener):
+    httpx = pytest.importorskip("httpx")
+    from crewai import LLM, Agent, Crew, Task
+    from openai import OpenAI
+
+    bus, listener = crewai_listener
+    body = dict(OPENAI_CHAT, model="gpt-4o-2024-08-06")
+    body["choices"] = [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Thought: done\nFinal Answer: Hi there"}}]
+    llm = LLM(model="gpt-4o", api_key="test")
+    # The native provider takes one client_params dict for its sync and async clients, so a mock transport goes in here.
+    llm._client = OpenAI(api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body))))
+    agent = Agent(role="Greeter", goal="Greet", backstory="Friendly", llm=llm)
+    crew = Crew(agents=[agent], tasks=[Task(description="Say hello", expected_output="A greeting", agent=agent)])
+    assert crew.kickoff().raw == "Hi there"
+    bus.flush()
+    t = listener.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 600, 200)
+    assert crew.usage_metrics.prompt_tokens == 1000 and crew.usage_metrics.cached_prompt_tokens == 600
+    assert t["kg_co2e"] == direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200).kg_co2e
+
+
+@pytest.mark.parametrize("model, usage, expected", [
+    ("anthropic/claude-sonnet-4-5", {"input_tokens": 1150, "output_tokens": 40, "total_tokens": 1190,
+                                     "cached_prompt_tokens": 1000, "cache_creation_tokens": 50}, (150, 1000, 40)),
+    ("gemini/gemini-2.5-flash", {"prompt_token_count": 1000, "candidates_token_count": 200, "completion_tokens": 500,
+                                 "total_tokens": 1500, "cached_prompt_tokens": 600, "reasoning_tokens": 300}, (400, 600, 500)),
+    ("bedrock/anthropic.claude-sonnet-4-5", {"inputTokens": 100, "outputTokens": 40, "totalTokens": 140,
+                                             "cacheReadInputTokens": 300, "cacheWriteInputTokens": 50}, (150, 300, 40)),
+    ("gpt-4o", {"total_tokens": 0}, None),
+    (None, {"prompt_tokens": 10, "completion_tokens": 5}, None),
+])
+def test_crewai_listener_provider_usage_shapes(crewai_listener, model, usage, expected):
+    from crewai.events import LLMCallCompletedEvent
+    from crewai.events.types.llm_events import LLMCallType
+
+    bus, listener = crewai_listener
+    bus.emit(None, LLMCallCompletedEvent(model=model, usage=usage, response="ok", call_type=LLMCallType.LLM_CALL, call_id="c1"))
+    bus.flush()
+    t = listener.totals()
+    if expected is None:
+        assert t["calls"] == 0
+    else:
+        assert (t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == expected and t["calls"] == 1
