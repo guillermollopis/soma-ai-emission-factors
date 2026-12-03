@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.13.0 (dataset SAEF v3.7.0, 2026-12-03, DOI 10.5281/zenodo.24785467)
+
+- Mapping-only dataset release. `model_class_mapping.csv` grows from 288 to 299 rows. No factor, constant, grid row, cloud region or modality value changes, so every estimate for an identifier that already matched a row is identical to 3.12.0.
+- New AWS Bedrock billing display names (Cost Explorer, CUR product names): `Cohere Embed 4 Model` (E-large, embedding_text and embedding_image), `Cohere Embed Model 3 - English` and `- Multilingual` (E-large, embedding_text), `GPT-OSS-Safeguard-120B` (class B) and `-20B` (class A) as text models, `Mistral7B` (A), `Mixtral8x7B` (A), `Mixtral8x22B` (B), `moonshotai.kimi-k*` (C), `Nova2.0Lite` (A), `Nova2.0Pro` (B), `Nova2.0Sonic` (RT-A, realtime_turn_based).
+- `nova-multimodal-embeddings` is no longer out of scope: text and image inputs take E-large through `embedding_text` and `embedding_image`. FLAGGED: audio and video inputs (billed per second) still have no factor, disclose them as excluded with the spend involved.
+- Behaviour change: `img-1p-p-ev3`, the ChatGPT usage export name for image generation, maps to `IMG-TOK-B` (`image_generation_token_billed`) and is no longer the flagged class C default. Other unmapped image style ids still fall to the default and are flagged.
+- `saef.DATASET_VERSION` and `factorVersion` read 3.7.0.
+
 ## 3.12.0 (2026-12-03)
 
 - `saef.integrations.otel.SaefSpanExporter` now also reads spans written with the OpenInference conventions (Arize Phoenix, `openinference-instrumentation-*`): spans with `openinference.span.kind` `LLM` are estimated from `llm.model_name` (or `llm.response.model_name`, `llm.request.model_name`), `llm.token_count.prompt`, `llm.token_count.completion` and `llm.token_count.prompt_details.cache_read`. GenAI attributes still win when both are present, and other span kinds are left unchanged.

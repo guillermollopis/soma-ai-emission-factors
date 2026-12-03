@@ -11,7 +11,7 @@ The published dataset is re-checked automatically every week by a public workflo
 
 SOMA AI Emission Factors (SAEF) is a versioned dataset of estimated carbon and water factors for AI inference, by model class and by region, built for Scope 3 Category 1 reporting under the GHG Protocol and CSRD. It covers 210 countries and economies, 27 US eGRID subregions and 143 AWS, Azure and Google Cloud regions. Every factor traces to a file and a source, and the calculator returns the file, line and column behind each number. Published by [SOMA AI](https://somaai.earth), Barcelona, under a non-commercial licence, see the Licence section. The method is published in Sustainable Production and Consumption 70 (2026) 320-347, https://doi.org/10.1016/j.spc.2026.11.003 (free preprint arXiv 2606.10660).
 
-This repository holds the v3.6.0 tables (lifecycle boundary; text per-token factor values dated 2026-10-02 and identical to v3.2.0 and v3.3.0; v3.6.0 changes only the Tier 2b reasoning multiplier of the full deposit, from 25 to 3, which the Python package does not use; v3.6.0 version DOI [10.5281/zenodo.24653736](https://doi.org/10.5281/zenodo.24653736); v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
+This repository holds the v3.7.0 tables (lifecycle boundary; text per-token factor values dated 2026-10-02 and identical to v3.2.0 and v3.3.0; v3.7.0 changes only the model mapping, with 11 new rows and the Nova multimodal embeddings now in scope; v3.7.0 version DOI [10.5281/zenodo.24785467](https://doi.org/10.5281/zenodo.24785467); v3.6.0 changes only the Tier 2b reasoning multiplier of the full deposit, from 25 to 3, which the Python package does not use; v3.6.0 version DOI [10.5281/zenodo.24653736](https://doi.org/10.5281/zenodo.24653736); v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
 
 ## How can I measure the environmental impact of the AI I use?
 
@@ -281,7 +281,7 @@ saef.energy_kwh 8.097e-05
 saef.water_l 1.204e-04
 saef.region eu-west-1
 saef.model_class B
-saef.version 3.6.0
+saef.version 3.7.0
 saef.estimated True
 ```
 
@@ -363,7 +363,7 @@ PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_k
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012040985110709485'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.6.0'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.7.0'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_estimated', 'value': 'true'}
 ```
 
@@ -473,7 +473,7 @@ Example prompt, "Using SAEF, what is the carbon and water footprint of 2 million
 | `grid_intensity_all.csv` | 240 | Grid carbon intensity (kg CO2e per kWh) for 210 countries and economies, 27 US eGRID subregions, EU-27, the world average and one subnational row, with the class factors at each grid |
 | `factors_v3_lifecycle.csv` | 102 | Class factors by class, GPU (H100 central, B200 sensitivity) and printed region, with the energy and the four terms |
 | `model_factors.csv` | 32 | Factors for the 18 measured open-weight models on H100 and B200, from the ML.ENERGY Leaderboard v3 |
-| `model_class_mapping.csv` | 288 | Identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings, mapped to a model type (`model_type`, default `text`) and its class, plus the class C default for unmapped names |
+| `model_class_mapping.csv` | 299 | Identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings, mapped to a model type (`model_type`, default `text`) and its class, plus the class C default for unmapped names |
 | `modality_factors.csv` | 101 | GPU, server and facility energy, lifecycle terms, and CO2e and water at reference regions per functional unit of the non-text model types, with low, central and high |
 | `modality_sources.csv` | 35 | Sources of `modality_factors.csv`, with licence and role |
 | `region_water_factors.csv` | 17 | On-site and off-site water factors under both hydropower conventions, with AWARE 2.0 scarcity weighting |
@@ -581,7 +581,7 @@ saef modality --model dall-e-3 --unit images --count 100 --region eu-west-1
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.6.0},
+  version      = {v3.7.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }
