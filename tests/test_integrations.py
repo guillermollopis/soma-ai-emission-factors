@@ -1418,3 +1418,26 @@ def test_dspy_usage_tracker_module_with_two_lms_and_async_calls():
     t = tracker.totals()
     assert {k: v["calls"] for k, v in t["by_model"].items()} == {"openai/gpt-4o-mini": 1, "anthropic/claude-sonnet-4-5": 1}
     assert (t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (250, 1000, 60)
+
+
+def test_crewai_listener_ignores_tool_and_stream_events_and_counts_concurrent_calls(crewai_listener):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from crewai.events import LLMCallCompletedEvent, LLMStreamChunkEvent
+    from crewai.events.types.llm_events import LLMCallType
+
+    bus, listener = crewai_listener
+    bus.emit(None, LLMStreamChunkEvent(model="gpt-4o", chunk="Hi", call_id="c1"))
+    bus.emit(None, LLMCallCompletedEvent(model="gpt-4o", usage=None, response="4", call_type=LLMCallType.TOOL_CALL, call_id="c1"))
+
+    def emit(i):
+        model = "gpt-4o" if i % 2 else "claude-sonnet-4-5"
+        usage = {"prompt_tokens": 100, "completion_tokens": 10, "cached_prompt_tokens": 40}
+        bus.emit(None, LLMCallCompletedEvent(model=model, usage=usage, response="ok", call_type=LLMCallType.LLM_CALL, call_id=str(i)))
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(emit, range(200)))
+    bus.flush()
+    t = listener.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (200, 12000, 8000, 2000)
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o": 100, "claude-sonnet-4-5": 100}
