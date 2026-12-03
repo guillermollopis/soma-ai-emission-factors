@@ -1,4 +1,5 @@
 import csv
+import json
 import pathlib
 import subprocess
 import sys
@@ -154,6 +155,40 @@ def test_parity_with_official_calculator():
                 assert e.water_ml is None
             else:
                 assert e.water_ml == pytest.approx(w["litres_total_reig"] * 1000, rel=1e-9)
+
+
+def _parity_cases():
+    with open(ROOT / "tests" / "fixtures" / "reference_parity.json", encoding="utf-8") as f:
+        return json.load(f)["cases"]
+
+
+def _case_id(c):
+    a = c["args"]
+    return "-".join(str(x) for x in (a["model"] or a["model_class"], a["provider"], a["region"], a.get("billed_tokens") or a.get("cached_input_tokens") or a["output_tokens"]))
+
+
+@pytest.mark.parametrize("case", _parity_cases(), ids=_case_id)
+def test_parity_with_frozen_reference_fixture(case):
+    a = dict(case["args"])
+    billed = a.pop("billed_tokens", None)
+    if billed is not None:
+        a["tokens"] = billed
+    e = saef.estimate(**a)
+    assert e.model_class == case["model_class"]
+    assert e.effective_tokens == pytest.approx(case["effective_tokens"], rel=1e-9)
+    assert e.kg_co2e == pytest.approx(case["kg_co2e"], rel=1e-9)
+    assert e.kg_co2e_high_case == pytest.approx(case["kg_co2e_high_case"], rel=1e-9)
+    if case["water_ml"] is None:
+        assert e.water_ml is None
+    else:
+        assert e.water_ml == pytest.approx(case["water_ml"], rel=1e-9)
+
+
+def test_parity_fixture_covers_all_classes_and_regions():
+    cases = _parity_cases()
+    assert {c["model_class"] for c in cases} >= {"A", "B", "C"}
+    covered = {c["args"]["region"] for c in cases}
+    assert {r["region_id"] for r in rows("cloud_region_factors.csv")} <= covered
 
 
 @pytest.mark.parametrize(
