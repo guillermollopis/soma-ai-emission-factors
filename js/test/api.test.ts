@@ -63,3 +63,86 @@ describe("model mapping", () => {
     expect(() => estimate({ model: "gpt-4o-audio-preview", outputTokens: 10 })).toThrow(/out of scope/);
   });
 });
+
+const optional = async (name: string): Promise<any> => {
+  try {
+    return await import(name);
+  } catch {
+    return null;
+  }
+};
+const genai = await optional("@google/genai");
+const mistral = await optional("@mistralai/mistralai/models/components/index.js");
+
+const GEMINI_REST = {
+  modelVersion: "gemini-2.5-flash",
+  usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: 600, candidatesTokenCount: 200, thoughtsTokenCount: 300, toolUsePromptTokenCount: 50, totalTokenCount: 1550 },
+};
+const BEDROCK_USAGE = { inputTokens: 100, outputTokens: 40, totalTokens: 1140, cacheReadInputTokens: 800, cacheWriteInputTokens: 200 };
+
+describe("response shapes of other providers", () => {
+  it("Gemini: cached content is inside promptTokenCount, thoughts and tool-use prompt tokens are added", () => {
+    expect(usageFromResponse(GEMINI_REST)).toEqual({ model: "gemini-2.5-flash", inputTokens: 450, cachedInputTokens: 600, outputTokens: 500 });
+    expect(usageFromResponse({ model_version: "gemini-2.5-flash", usage_metadata: { prompt_token_count: 8, candidates_token_count: 3 } })).toEqual({
+      model: "gemini-2.5-flash", inputTokens: 8, cachedInputTokens: 0, outputTokens: 3,
+    });
+    const e = estimateFromResponse(GEMINI_REST, { region: "eu-west-1" });
+    const d = estimate({ model: "gemini-2.5-flash", region: "eu-west-1", inputTokens: 450, cachedInputTokens: 600, outputTokens: 500 });
+    expect(e.kgCo2e).toBe(d.kgCo2e);
+    expect(() => usageFromResponse({ model: "m", usage_metadata: { input_tokens: 5, output_tokens: 1 } })).toThrow(/no usage block/);
+  });
+
+  it.skipIf(!genai)("Gemini: real @google/genai GenerateContentResponse", () => {
+    const r = new genai.GenerateContentResponse();
+    r.modelVersion = GEMINI_REST.modelVersion;
+    r.usageMetadata = GEMINI_REST.usageMetadata;
+    expect(usageFromResponse(r)).toEqual({ model: "gemini-2.5-flash", inputTokens: 450, cachedInputTokens: 600, outputTokens: 500 });
+  });
+
+  it("Bedrock Converse: inputTokens excludes cache reads and writes, the model is passed", () => {
+    const resp = { output: { message: { role: "assistant", content: [{ text: "hi" }] } }, stopReason: "end_turn", usage: BEDROCK_USAGE, metrics: { latencyMs: 900 }, $metadata: {} };
+    expect(usageFromResponse(resp)).toEqual({ model: null, inputTokens: 300, cachedInputTokens: 800, outputTokens: 40 });
+    expect(usageFromResponse({ metadata: { usage: BEDROCK_USAGE, metrics: { latencyMs: 900 } } })).toEqual({
+      model: null, inputTokens: 300, cachedInputTokens: 800, outputTokens: 40,
+    });
+    expect(() => estimateFromResponse(resp)).toThrow(/pass model/);
+    const model = "anthropic.claude-sonnet-4-5-20250929-v1:0";
+    const d = estimate({ model, inputTokens: 300, cachedInputTokens: 800, outputTokens: 40 });
+    expect(estimateFromResponse(resp, { model }).kgCo2e).toBe(d.kgCo2e);
+  });
+
+  it("Mistral: snake_case REST JSON and the camelCase objects of the TypeScript SDK", () => {
+    const json = { id: "x", object: "chat.completion", model: "mistral-small-latest", created: 0, choices: [], usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 20 } } };
+    const want = { model: "mistral-small-latest", inputTokens: 100, cachedInputTokens: 20, outputTokens: 30 };
+    expect(usageFromResponse(json)).toEqual(want);
+    expect(usageFromResponse({ ...json, usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150, promptTokensDetails: { cachedTokens: 20 } } })).toEqual(want);
+  });
+
+  it.skipIf(!mistral)("Mistral: real @mistralai/mistralai ChatCompletionResponse", () => {
+    const json = { id: "x", object: "chat.completion", model: "mistral-small-latest", created: 0, choices: [], usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 20 } } };
+    expect(usageFromResponse(mistral.ChatCompletionResponse$inboundSchema.parse(json))).toEqual({
+      model: "mistral-small-latest", inputTokens: 100, cachedInputTokens: 20, outputTokens: 30,
+    });
+  });
+
+  it("Cohere v2: usage.tokens first, billed units as fallback, the model is passed", () => {
+    const rest = { id: "c", finish_reason: "COMPLETE", usage: { billed_units: { input_tokens: 5, output_tokens: 418 }, tokens: { input_tokens: 71, output_tokens: 418 } } };
+    const sdk = { id: "c", finishReason: "COMPLETE", usage: { billedUnits: { inputTokens: 5, outputTokens: 418 }, tokens: { inputTokens: 71, outputTokens: 418 }, cachedTokens: 0 } };
+    const want = { model: null, inputTokens: 71, cachedInputTokens: 0, outputTokens: 418 };
+    expect(usageFromResponse(rest)).toEqual(want);
+    expect(usageFromResponse(sdk)).toEqual(want);
+    expect(usageFromResponse({ usage: { billedUnits: { inputTokens: 5, outputTokens: 9 } } })).toEqual({ model: null, inputTokens: 5, cachedInputTokens: 0, outputTokens: 9 });
+    expect(() => estimateFromResponse(rest)).toThrow(/pass model/);
+    expect(estimateFromResponse(rest, { model: "command-a-03-2025" }).modelClass).toBe("C");
+  });
+
+  it("stream events: OpenAI include_usage chunk, Anthropic message_delta", () => {
+    const chunk = { id: "x", object: "chat.completion.chunk", created: 0, model: "gpt-4o-mini-2024-07-18", choices: [], usage: { prompt_tokens: 900, completion_tokens: 100, total_tokens: 1000, prompt_tokens_details: { cached_tokens: 512 } } };
+    expect(usageFromResponse(chunk)).toEqual({ model: "gpt-4o-mini-2024-07-18", inputTokens: 388, cachedInputTokens: 512, outputTokens: 100 });
+    const delta = { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { input_tokens: 10682, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 510 } };
+    expect(usageFromResponse(delta)).toEqual({ model: null, inputTokens: 10682, cachedInputTokens: 0, outputTokens: 510 });
+    expect(() => estimateFromResponse(delta)).toThrow(/pass model/);
+    expect(estimateFromResponse(delta, { model: "claude-sonnet-4-5" }).kgCo2e).toBeGreaterThan(0);
+    expect(() => usageFromResponse({ type: "message_delta", usage: { output_tokens: 15 } })).toThrow(/final message/);
+  });
+});

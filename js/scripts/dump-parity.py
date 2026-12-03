@@ -81,11 +81,19 @@ shapes = {
     "responses_nodetail": {"object": "response", "model": "gpt-4.1-mini", "usage": {"input_tokens": 90, "output_tokens": 40}},
     "anthropic": {"type": "message", "model": "claude-sonnet-4-5", "usage": {"input_tokens": 200, "output_tokens": 150, "cache_read_input_tokens": 1800, "cache_creation_input_tokens": 0}},
     "anthropic_write": {"type": "message", "model": "claude-haiku-4-5", "usage": {"input_tokens": 300, "output_tokens": 80, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 700}},
+    "gemini": {"modelVersion": "gemini-2.5-flash", "usageMetadata": {"promptTokenCount": 1000, "cachedContentTokenCount": 600, "candidatesTokenCount": 200, "thoughtsTokenCount": 300, "toolUsePromptTokenCount": 50}},
+    "gemini_snake": {"model_version": "gemini-2.5-pro", "usage_metadata": {"prompt_token_count": 400, "candidates_token_count": 90, "thoughts_token_count": 700}},
+    "bedrock": {"stopReason": "end_turn", "usage": {"inputTokens": 100, "outputTokens": 40, "totalTokens": 1140, "cacheReadInputTokens": 800, "cacheWriteInputTokens": 200}},
+    "bedrock_stream": {"metadata": {"usage": {"inputTokens": 60, "outputTokens": 25, "totalTokens": 85}}},
+    "mistral": {"object": "chat.completion", "model": "mistral-small-latest", "usage": {"prompt_tokens": 120, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 20}}},
+    "cohere": {"finish_reason": "COMPLETE", "usage": {"billed_units": {"input_tokens": 5, "output_tokens": 418}, "tokens": {"input_tokens": 71, "output_tokens": 418}}},
+    "anthropic_delta": {"type": "message_delta", "usage": {"input_tokens": 900, "output_tokens": 50, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 0}},
 }
+pass_model = {"bedrock": "anthropic.claude-sonnet-4-5-20250929-v1:0", "bedrock_stream": "amazon.nova-pro-v1:0", "cohere": "command-a-03-2025", "anthropic_delta": "claude-sonnet-4-5"}
 for name, resp in shapes.items():
     for rg in [None, "eu-west-1", "us-east-1", "eu-north-1"]:
-        e = estimate_from_response(resp, region=rg)
-        resp_cases.append(dict(name=name, response=resp, region=rg, expected=dict(
+        e = estimate_from_response(resp, region=rg, model=pass_model.get(name))
+        resp_cases.append(dict(name=name, response=resp, region=rg, model=pass_model.get(name), expected=dict(
             kg_co2e=e.kg_co2e, kg_co2e_high_case=e.kg_co2e_high_case, water_ml=e.water_ml,
             model_class=e.model_class, region_id=e.region_id, billed=e.billed_tokens, effective=e.effective_tokens)))
 

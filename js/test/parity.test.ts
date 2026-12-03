@@ -60,9 +60,9 @@ describe("parity with the Python package", () => {
     expect(errors).toBeGreaterThan(50);
   });
 
-  it("estimateFromResponse() on OpenAI Chat, OpenAI Responses and Anthropic shapes", () => {
+  it("estimateFromResponse() on every supported response shape", () => {
     for (const c of P.responses) {
-      const e = estimateFromResponse(c.response, { region: c.region });
+      const e = estimateFromResponse(c.response, { region: c.region, model: c.model ?? undefined });
       const x = c.expected;
       const label = `${c.name} ${c.region}`;
       close(e.kgCo2e, x.kg_co2e, label);
