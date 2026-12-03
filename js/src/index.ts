@@ -157,6 +157,7 @@ const num = (o: unknown, ...names: string[]): number => {
 };
 const has = (o: unknown, ...names: string[]): boolean => !isNil(get(o, ...names));
 
+const AI_SDK = "usage looks like a Vercel AI SDK usage object, not Bedrock Converse, use saefMiddleware or pass its token counts to estimate()";
 const NO_MODEL = "response has no model, pass model (Bedrock Converse, Cohere and Anthropic message_delta responses never carry one)";
 
 /**
@@ -191,6 +192,7 @@ export function usageFromResponse(resp: unknown): Usage {
     return { model, inputTokens: Math.max(prompt - cached, 0), cachedInputTokens: cached, outputTokens: num(usage, "completion_tokens", "completionTokens") };
   }
   if (has(usage, "inputTokens")) {
+    if (typeof get(usage, "inputTokens") !== "number" || has(usage, "cachedInputTokens", "inputTokenDetails")) throw new SaefError(AI_SDK);
     return {
       model,
       inputTokens: num(usage, "inputTokens") + num(usage, "cacheWriteInputTokens"),

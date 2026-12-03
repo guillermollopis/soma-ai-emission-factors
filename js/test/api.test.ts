@@ -111,6 +111,15 @@ describe("response shapes of other providers", () => {
     expect(estimateFromResponse(resp, { model }).kgCo2e).toBe(d.kgCo2e);
   });
 
+  it("AI SDK usage objects are not read as Bedrock, their inputTokens include cache reads", () => {
+    const usages = [
+      { inputTokens: 1000, outputTokens: 50, totalTokens: 1050, cachedInputTokens: 800 },
+      { inputTokens: 1000, inputTokenDetails: { noCacheTokens: 200, cacheReadTokens: 800, cacheWriteTokens: 0 }, outputTokens: 50, outputTokenDetails: { textTokens: 50, reasoningTokens: 0 }, totalTokens: 1050 },
+      { inputTokens: { total: 1000, noCache: 200, cacheRead: 800 }, outputTokens: { total: 50 } },
+    ];
+    for (const usage of usages) expect(() => estimateFromResponse({ usage }, { model: "gpt-4o" })).toThrow(/AI SDK/);
+  });
+
   it("Mistral: snake_case REST JSON and the camelCase objects of the TypeScript SDK", () => {
     const json = { id: "x", object: "chat.completion", model: "mistral-small-latest", created: 0, choices: [], usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 20 } } };
     const want = { model: "mistral-small-latest", inputTokens: 100, cachedInputTokens: 20, outputTokens: 30 };

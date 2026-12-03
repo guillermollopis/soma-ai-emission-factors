@@ -6,6 +6,7 @@ as dicts."""
 from .. import SaefError, estimate, model_type_for
 from ._base import default_region
 
+_AI_SDK = "usage looks like a Vercel AI SDK usage object, not Bedrock Converse, pass its token counts to estimate()"
 _NO_MODEL = "response has no model, pass model= (Bedrock Converse, Cohere and Anthropic message_delta responses never carry one)"
 
 
@@ -53,7 +54,11 @@ def usage_from_response(resp):
         prompt, out = _n(usage, "prompt_tokens", "promptTokens"), _n(usage, "completion_tokens", "completionTokens")
         cached = _n(_get(usage, "prompt_tokens_details", "promptTokensDetails"), "cached_tokens", "cachedTokens")
         return model, max(prompt - cached, 0), cached, out
-    if _get(usage, "inputTokens") is not None:
+    bedrock_input = _get(usage, "inputTokens")
+    if bedrock_input is not None:
+        number = isinstance(bedrock_input, (int, float)) and not isinstance(bedrock_input, bool)
+        if not number or _get(usage, "cachedInputTokens", "inputTokenDetails") is not None:
+            raise SaefError(_AI_SDK)
         read, write = _n(usage, "cacheReadInputTokens"), _n(usage, "cacheWriteInputTokens")
         return model, _n(usage, "inputTokens") + write, read, _n(usage, "outputTokens")
     counts = _get(usage, "tokens", "billed_units", "billedUnits")

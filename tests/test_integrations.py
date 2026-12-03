@@ -109,6 +109,18 @@ def test_bedrock_converse_dict_needs_model():
     assert usage_from_response({"usage": {"inputTokens": 7, "outputTokens": 2, "totalTokens": 9}}) == (None, 7, 0, 2)
 
 
+@pytest.mark.parametrize("usage", [
+    {"inputTokens": 1000, "outputTokens": 50, "totalTokens": 1050, "cachedInputTokens": 800},
+    {"inputTokens": 1000, "inputTokenDetails": {"noCacheTokens": 200, "cacheReadTokens": 800, "cacheWriteTokens": 0},
+     "outputTokens": 50, "outputTokenDetails": {"textTokens": 50, "reasoningTokens": 0}, "totalTokens": 1050},
+    {"inputTokens": {"total": 1000, "noCache": 200, "cacheRead": 800}, "outputTokens": {"total": 50}},
+])
+def test_ai_sdk_usage_is_not_read_as_bedrock(usage):
+    """AI SDK inputTokens include cache reads, so reading them as Bedrock would drop the cache credit."""
+    with pytest.raises(saef.SaefError, match="AI SDK"):
+        estimate_from_response({"usage": usage}, model="gpt-4o")
+
+
 def test_bedrock_converse_stream_metadata_event():
     event = {"metadata": {"usage": BEDROCK["usage"], "metrics": {"latencyMs": 900}}}
     assert usage_from_response(event) == (None, 300, 800, 40)
