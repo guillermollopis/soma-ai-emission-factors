@@ -24,7 +24,7 @@ e = estimate_from_response(resp, region="eu-west-1")
 print(e.kg_co2e, e.kg_co2e_high_case, e.water_ml)  # kg CO2e central and high case, water in mL
 ```
 
-No SDK import is needed, so the same call works on OpenAI Chat Completions, OpenAI Responses and Anthropic Messages objects, or the same shapes as dicts. Running totals per model and a JSON lines log are covered under Integrations below.
+No SDK import is needed, so the same call works on OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini, AWS Bedrock Converse, Mistral and Cohere v2 chat responses, or the same shapes as dicts. Running totals per model and a JSON lines log are covered under Integrations below.
 
 ## Example
 
@@ -312,7 +312,9 @@ With the OpenAI client pointed at the Helicone gateway, `raw = client.chat.compl
 
 All figures are estimates from token counts, not measurements.
 
-Response objects, with no extra install and no SDK import. `estimate_from_response` reads OpenAI Chat Completions, OpenAI Responses and Anthropic Messages objects, or the same shapes as dicts. Cache reads get the cache credit and cache writes count as ordinary input.
+Response objects, with no extra install and no SDK import. `estimate_from_response` reads OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini (the `google-genai` `GenerateContentResponse` or the REST and Vertex AI JSON), AWS Bedrock Converse, Mistral and Cohere v2 chat responses, or the same shapes as dicts. Cache reads get the cache credit and cache writes count as ordinary input. Gemini thinking tokens count as output and Gemini tool-use prompt tokens as input, because Gemini reports both outside its prompt and candidate counts. Cohere is read from `usage.tokens`, the tokens the model processed, which can be far more than `usage.billed_units`. Cohere cached tokens get no cache credit, because the API does not say which count they sit in. Bedrock Converse and Cohere responses carry no model id, so pass it as `model=`.
+
+Streams. Pass the one event that carries the usage of the whole call. For OpenAI Chat Completions that is the last chunk of a stream created with `stream_options={"include_usage": True}`. For the OpenAI Responses API pass `event.response` from the `response.completed` event. For Gemini pass the last chunk. For Bedrock ConverseStream pass the `metadata` event with `model=`. For Anthropic pass `stream.get_final_message()`, or the last `message_delta` event with `model=` when its usage has `input_tokens`.
 
 ```python
 from types import SimpleNamespace
