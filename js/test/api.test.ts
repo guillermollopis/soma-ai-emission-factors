@@ -145,6 +145,11 @@ describe("response shapes of other providers", () => {
     expect(estimateFromResponse(rest, { model: "command-a-03-2025" }).modelClass).toBe("C");
   });
 
+  it("Cohere: empty usage.tokens falls back to billed units instead of zero", () => {
+    expect(usageFromResponse({ usage: { tokens: {}, billed_units: { input_tokens: 5, output_tokens: 9 } } })).toEqual({ model: null, inputTokens: 5, cachedInputTokens: 0, outputTokens: 9 });
+    expect(() => usageFromResponse({ usage: { tokens: {}, billedUnits: { searchUnits: 1 } } })).toThrow(/neither/);
+  });
+
   it("stream events: OpenAI include_usage chunk, Anthropic message_delta", () => {
     const chunk = { id: "x", object: "chat.completion.chunk", created: 0, model: "gpt-4o-mini-2024-07-18", choices: [], usage: { prompt_tokens: 900, completion_tokens: 100, total_tokens: 1000, prompt_tokens_details: { cached_tokens: 512 } } };
     expect(usageFromResponse(chunk)).toEqual({ model: "gpt-4o-mini-2024-07-18", inputTokens: 388, cachedInputTokens: 512, outputTokens: 100 });

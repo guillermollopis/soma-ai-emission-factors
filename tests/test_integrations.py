@@ -163,6 +163,13 @@ def test_cohere_v2_reads_processed_tokens_and_needs_model():
     assert estimate_from_response(COHERE, model="command-a-03-2025").model_class == "C"
 
 
+def test_cohere_empty_tokens_falls_back_to_billed_units():
+    usage = {"tokens": {}, "billed_units": {"input_tokens": 5, "output_tokens": 9}}
+    assert usage_from_response({"usage": usage}) == (None, 5, 0, 9)
+    with pytest.raises(saef.SaefError, match="neither"):
+        usage_from_response({"usage": {"tokens": {}, "billed_units": {"search_units": 1}}})
+
+
 def test_cohere_real_sdk_response():
     cohere = pytest.importorskip("cohere")
     resp = cohere.V2ChatResponse(

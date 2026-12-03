@@ -61,9 +61,9 @@ def usage_from_response(resp):
             raise SaefError(_AI_SDK)
         read, write = _n(usage, "cacheReadInputTokens"), _n(usage, "cacheWriteInputTokens")
         return model, _n(usage, "inputTokens") + write, read, _n(usage, "outputTokens")
-    counts = _get(usage, "tokens", "billed_units", "billedUnits")
-    if counts is not None:
-        return model, _n(counts, "input_tokens", "inputTokens"), 0, _n(counts, "output_tokens", "outputTokens")
+    for counts in (_get(usage, "tokens"), _get(usage, "billed_units", "billedUnits")):
+        if _get(counts, "input_tokens", "inputTokens", "output_tokens", "outputTokens") is not None:
+            return model, _n(counts, "input_tokens", "inputTokens"), 0, _n(counts, "output_tokens", "outputTokens")
     if _get(usage, "input_tokens") is None:
         if _get(resp, "type") == "message_delta":
             raise SaefError("message_delta usage has no input_tokens, pass the final message from the stream instead")

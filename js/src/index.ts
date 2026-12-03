@@ -200,9 +200,10 @@ export function usageFromResponse(resp: unknown): Usage {
       outputTokens: num(usage, "outputTokens"),
     };
   }
-  const counts = get(usage, "tokens", "billed_units", "billedUnits");
-  if (!isNil(counts)) {
-    return { model, inputTokens: num(counts, "input_tokens", "inputTokens"), cachedInputTokens: 0, outputTokens: num(counts, "output_tokens", "outputTokens") };
+  for (const counts of [get(usage, "tokens"), get(usage, "billed_units", "billedUnits")]) {
+    if (has(counts, "input_tokens", "inputTokens", "output_tokens", "outputTokens")) {
+      return { model, inputTokens: num(counts, "input_tokens", "inputTokens"), cachedInputTokens: 0, outputTokens: num(counts, "output_tokens", "outputTokens") };
+    }
   }
   if (!has(usage, "input_tokens")) {
     if (get(resp, "type") === "message_delta") {
