@@ -992,6 +992,7 @@ def test_otel_exporter_enriches_openinference_span_like_genai():
 
 
 def test_otel_exporter_openinference_model_names_cache_and_exclusive_input():
+    pytest.importorskip("opentelemetry.sdk")
     from saef.integrations.otel import usage_from_attributes
 
     assert usage_from_attributes(_oi_llm(**{"llm.response.model_name": "gpt-4o-2024-08-06"}))[0] == "gpt-4o-2024-08-06"
