@@ -1606,3 +1606,163 @@ def test_smolagents_step_callback_error_is_logged_and_never_breaks_the_run(tmp_p
     assert agent.run("Sky colour?") == "blue"
     assert "saef: could not estimate smolagents step" in caplog.text
     assert callback.totals()["calls"] == 1
+
+
+AUTOGEN_OPENAI = {
+    "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "gpt-4o-2024-08-06",
+    "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hi there"}}],
+    "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
+              "prompt_tokens_details": {"cached_tokens": 800}},
+}
+
+
+@pytest.fixture
+def autogen_handler():
+    pytest.importorskip("autogen_core")
+    import logging as _logging
+
+    from autogen_core import EVENT_LOGGER_NAME
+    from saef.integrations.autogen import SaefLogHandler
+
+    handler = SaefLogHandler(region="eu-west-1")
+    events = _logging.getLogger(EVENT_LOGGER_NAME)
+    level = events.level
+    events.addHandler(handler)
+    events.setLevel(_logging.INFO)
+    yield handler
+    events.removeHandler(handler)
+    events.setLevel(level)
+
+
+def _autogen_client(reply):
+    httpx = pytest.importorskip("httpx")
+    from autogen_ext.models.openai import OpenAIChatCompletionClient
+
+    return OpenAIChatCompletionClient(model="gpt-4o", api_key="test",
+                                      http_client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+
+
+def test_autogen_log_handler_counts_each_model_call_with_the_response_cache_split(autogen_handler):
+    pytest.importorskip("autogen_agentchat")
+    pytest.importorskip("autogen_ext.models.openai")
+    httpx = pytest.importorskip("httpx")
+    import asyncio
+
+    from autogen_agentchat.agents import AssistantAgent
+
+    tool_call = dict(AUTOGEN_OPENAI, id="chatcmpl_0")
+    tool_call["choices"] = [{"index": 0, "finish_reason": "tool_calls", "message": {
+        "role": "assistant", "content": None,
+        "tool_calls": [{"id": "call_0", "type": "function",
+                        "function": {"name": "double", "arguments": json.dumps({"x": 2})}}]}}]
+    tool_call["usage"] = {"prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200,
+                          "prompt_tokens_details": {"cached_tokens": 600}}
+    bodies = [tool_call, AUTOGEN_OPENAI]
+    sent = []
+
+    def reply(request):
+        sent.append(request)
+        return httpx.Response(200, json=bodies[len(sent) - 1])
+
+    def double(x: int) -> int:
+        """Doubles a number."""
+        return 2 * x
+
+    agent = AssistantAgent("assistant", model_client=_autogen_client(reply), tools=[double],
+                           reflect_on_tool_use=True)
+    asyncio.run(agent.run(task="Double 2"))
+    t = autogen_handler.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o-2024-08-06": 2}
+    first = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    second = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
+
+
+def test_autogen_log_handler_skips_a_streamed_call_because_it_carries_no_model(autogen_handler):
+    pytest.importorskip("autogen_agentchat")
+    pytest.importorskip("autogen_ext.models.openai")
+    httpx = pytest.importorskip("httpx")
+    import asyncio
+
+    from autogen_agentchat.agents import AssistantAgent
+
+    chunks = [
+        {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hi there"}, "finish_reason": None}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06",
+         "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06", "choices": [],
+         "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
+                   "prompt_tokens_details": {"cached_tokens": 800}}},
+    ]
+
+    def reply(request):
+        body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+    agent = AssistantAgent("assistant", model_client=_autogen_client(reply), model_client_stream=True)
+    result = asyncio.run(agent.run(task="Say hello"))
+    assert result.messages[-1].content == "Hi there"
+    t = autogen_handler.totals()
+    # AutoGen's LLMStreamEndEvent carries its own CreateResult, which has no model field, so nothing is guessed.
+    assert (t["calls"], t["skipped_calls"]) == (0, 1)
+
+
+AUTOGEN_ANTHROPIC = {
+    "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-4-5-20250929",
+    "content": [{"type": "text", "text": "Hi"}], "stop_reason": "end_turn",
+    "usage": {"input_tokens": 100, "output_tokens": 40, "cache_read_input_tokens": 800,
+              "cache_creation_input_tokens": 200},
+}
+AUTOGEN_OLLAMA = {"model": "llama3.1:70b", "message": {"role": "assistant", "content": "Hi"},
+                  "prompt_eval_count": 500, "eval_count": 60, "done": True}
+AUTOGEN_CREATE_RESULT = {"finish_reason": "stop", "content": "Hi", "cached": False,
+                         "usage": {"prompt_tokens": 90, "completion_tokens": 10}}
+
+
+@pytest.mark.parametrize("response, counts, expected", [
+    (AUTOGEN_ANTHROPIC, (100, 40), ("claude-sonnet-4-5-20250929", 300, 800, 40)),
+    (AUTOGEN_OLLAMA, (500, 60), ("llama3.1:70b", 500, 0, 60)),
+    (AUTOGEN_CREATE_RESULT, (90, 10), None),
+    (dict(AUTOGEN_OPENAI, usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}), (0, 0), "nothing"),
+])
+def test_autogen_log_handler_reads_each_client_response_shape(autogen_handler, response, counts, expected):
+    import logging as _logging
+
+    from autogen_core import EVENT_LOGGER_NAME
+    from autogen_core.logging import LLMCallEvent
+
+    _logging.getLogger(EVENT_LOGGER_NAME).info(LLMCallEvent(
+        messages=[], response=response, prompt_tokens=counts[0], completion_tokens=counts[1]))
+    t = autogen_handler.totals()
+    if expected == "nothing":
+        assert (t["calls"], t["skipped_calls"]) == (0, 0)
+    elif expected is None:
+        assert (t["calls"], t["skipped_calls"]) == (0, 1)
+    else:
+        model, inp, cached, out = expected
+        assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, inp, cached, out)
+        assert t["kg_co2e"] == direct(model=model, region="eu-west-1", input_tokens=inp,
+                                      cached_input_tokens=cached, output_tokens=out).kg_co2e
+
+
+def test_autogen_log_handler_error_is_logged_and_never_breaks_the_call(tmp_path, caplog):
+    pytest.importorskip("autogen_core")
+    import logging as _logging
+
+    from autogen_core import EVENT_LOGGER_NAME
+    from autogen_core.logging import LLMCallEvent
+    from saef.integrations.autogen import SaefLogHandler
+
+    handler = SaefLogHandler(log_path=str(tmp_path))
+    events = _logging.getLogger(EVENT_LOGGER_NAME)
+    events.addHandler(handler)
+    events.setLevel(_logging.INFO)
+    try:
+        events.info(LLMCallEvent(messages=[], response=AUTOGEN_OPENAI, prompt_tokens=1200, completion_tokens=300))
+    finally:
+        events.removeHandler(handler)
+    assert "saef: could not estimate AutoGen" in caplog.text
+    assert handler.totals()["calls"] == 1
+
