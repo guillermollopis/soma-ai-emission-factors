@@ -3,8 +3,8 @@ message: "If you use this dataset, please cite both the dataset (below) and the 
 type: dataset
 title: "SOMA AI Emission Factors (SAEF)"
 abstract: "SOMA AI Emission Factors (SAEF) is a versioned dataset of estimated carbon and water factors for AI inference, per million tokens, by model class and by region, for Scope 3 Category 1 reporting under the GHG Protocol and CSRD. It covers 210 countries and economies, 27 US eGRID subregions and 143 AWS, Azure and Google Cloud regions."
-version: 3.6.0
-date-released: 2026-11-29
+version: 3.7.0
+date-released: 2026-12-03
 authors:
   - family-names: Llopis-Garcia
     given-names: Guillermo
@@ -18,6 +18,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.20443585
     description: "Concept DOI — represents all versions of the dataset and always resolves to the latest one"
+  - type: doi
+    value: 10.5281/zenodo.24785467
+    description: "Version DOI for v3.7.0 (2026-12-03, model mapping coverage)"
   - type: doi
     value: 10.5281/zenodo.24653736
     description: "Version DOI for v3.6.0 (2026-11-29, measured reasoning multiplier)"

@@ -58,7 +58,16 @@ describe("model mapping", () => {
     expect(mapModel("advanced-voice-4o").modelType).toBe("realtime_turn_based");
     expect(mapModel("gpt-4o-audio-preview").outOfScope).toBe(true);
     expect(mapModel("DeepSeekV3").modelClass).toBe("C");
-    expect(mapModel("img-1p-p-ev3").isDefaultFallback).toBe(true);
+    expect(mapModel("img-1p-p-ev3").modelClass).toBe("IMG-TOK-B");
+    expect(mapModel("img-unknown-xyz").isDefaultFallback).toBe(true);
+    expect(mapModel("Cohere Embed 4 Model").modelClass).toBe("E-large");
+    expect(mapModel("Cohere Embed Model 3 - Multilingual").modelType).toBe("embedding_text");
+    expect(mapModel("GPT-OSS-Safeguard-120B").modelClass).toBe("B");
+    expect(mapModel("Mistral7B").modelClass).toBe("A");
+    expect(mapModel("Mixtral8x7B").modelClass).toBe("A");
+    expect(mapModel("moonshotai.kimi-k2.5").modelClass).toBe("C");
+    expect(mapModel("Nova2.0Lite").modelClass).toBe("A");
+    expect(mapModel("NovaMultiModalEmbeddings").modelType).toBe("embedding_text;embedding_image");
     expect(() => estimate({ model: "gpt-image-2", outputTokens: 10 })).toThrow(/estimateModality/);
     expect(() => estimate({ model: "gpt-4o-audio-preview", outputTokens: 10 })).toThrow(/out of scope/);
   });

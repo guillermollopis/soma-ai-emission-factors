@@ -5,14 +5,14 @@ from . import _calc, _modality
 from ._calc import SaefError
 from ._modality import ModalityEstimate
 
-DATASET_VERSION = "3.6.0"
+DATASET_VERSION = "3.7.0"
 
 BIBTEX = """@misc{llopis2026somafactors,
   author       = {Llopis-Garcia, Guillermo},
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.6.0},
+  version      = {v3.7.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }
