@@ -2035,3 +2035,35 @@ def test_google_adk_plugin_error_is_logged_and_never_breaks_the_model_call(tmp_p
     assert _adk_run(_adk_runner(plugin, turns), ["Say hello"]) == ["Hi there"]
     assert "saef: could not estimate a Google ADK model call" in caplog.text
     assert plugin.totals()["calls"] == 1
+
+
+def test_google_adk_app_with_the_plugin_can_be_pickled_and_deep_copied():
+    # Vertex AI Agent Engine pickles the App, plugins included, and AdkApp.clone() deep-copies it; the tracker's
+    # lock used to make both raise "cannot pickle '_thread.lock' object".
+    pytest.importorskip("google.adk")
+    import copy
+    import pickle
+
+    from google.adk.agents.llm_agent import LlmAgent
+    from google.adk.apps.app import App
+    from saef.integrations.google_adk import SaefPlugin
+
+    plugin = SaefPlugin(region="eu-west-1")
+    plugin._tracker.record("gemini-2.5-flash", 100, 10)
+    app = App(name="offline", root_agent=LlmAgent(name="assistant", model="gemini-2.5-flash"), plugins=[plugin])
+    for clone in (copy.deepcopy(app), pickle.loads(pickle.dumps(app))):
+        restored = clone.plugins[0]
+        assert restored.totals()["calls"] == 1
+        restored._tracker.record("gemini-2.5-flash", 100, 10)
+        assert restored.totals()["calls"] == 2
+    assert plugin.totals()["calls"] == 1
+
+
+def test_tracker_survives_pickle_with_its_totals():
+    import pickle
+
+    t = Tracker(region="eu-west-1")
+    t.record("gpt-4o", 100, 10)
+    restored = pickle.loads(pickle.dumps(t))
+    restored.record("gpt-4o", 100, 10)
+    assert (t.totals()["calls"], restored.totals()["calls"]) == (1, 2)

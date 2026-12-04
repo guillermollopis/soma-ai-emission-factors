@@ -44,6 +44,17 @@ class Tracker:
         self._lock = threading.Lock()
         self.reset()
 
+    # Frameworks pickle or deep-copy the objects that hold a tracker (Vertex AI Agent Engine pickles a Google ADK App
+    # with its plugins), and a lock cannot be pickled.
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        del state["_lock"]
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
+
     def reset(self):
         with self._lock:
             self._calls = 0
