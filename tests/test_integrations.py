@@ -1921,3 +1921,117 @@ def test_otel_exporter_skips_the_strands_agent_span_that_repeats_its_calls_usage
     assert "saef.co2e_g" in spans["chat"]
     t = exporter.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1200, 400)
+
+
+def _adk_usage(prompt=0, cached=0, candidates=0, thoughts=0, tool=0):
+    from google.genai import types
+
+    return types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=prompt, cached_content_token_count=cached, candidates_token_count=candidates,
+        thoughts_token_count=thoughts, tool_use_prompt_token_count=tool,
+        total_token_count=prompt + candidates + thoughts + tool,
+    )
+
+
+def _adk_response(text, usage, model_version="gemini-2.5-flash", partial=False):
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai import types
+
+    return LlmResponse(content=types.ModelContent(parts=[types.Part.from_text(text=text)]),
+                       model_version=model_version, partial=partial, usage_metadata=usage)
+
+
+def _adk_runner(plugin, turns):
+    from google.adk.agents.llm_agent import LlmAgent
+    from google.adk.apps.app import App
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+
+    class Offline(BaseLlm):
+        model: str = "gemini-2.5-flash"
+        turns: list = []
+        index: int = -1
+
+        async def generate_content_async(self, llm_request, stream=False):
+            self.index += 1
+            for reply in self.turns[self.index]:
+                yield reply
+
+    app = App(name="offline", root_agent=LlmAgent(name="assistant", model=Offline(turns=turns)), plugins=[plugin])
+    return Runner(app=app, session_service=InMemorySessionService())
+
+
+def _adk_run(runner, texts):
+    import asyncio
+
+    from google.genai import types
+
+    async def main():
+        session = await runner.session_service.create_session(app_name="offline", user_id="u1")
+        out = []
+        for text in texts:
+            async for event in runner.run_async(
+                user_id="u1", session_id=session.id,
+                new_message=types.Content(role="user", parts=[types.Part.from_text(text=text)]),
+            ):
+                if event.content and event.content.parts and not event.partial:
+                    out.append(event.content.parts[0].text)
+        return out
+
+    return asyncio.run(main())
+
+
+def test_google_adk_plugin_counts_one_estimate_per_model_call_and_skips_fragments():
+    pytest.importorskip("google.adk")
+    from saef.integrations.google_adk import SaefPlugin
+
+    plugin = SaefPlugin(region="eu-west-1")
+    turns = [
+        [_adk_response("Hi", None, partial=True), _adk_response("Hi there", _adk_usage(prompt=1200, cached=800, candidates=300))],
+        [_adk_response("Bye", _adk_usage(prompt=500, candidates=100, thoughts=40, tool=50))],
+    ]
+    assert _adk_run(_adk_runner(plugin, turns), ["Say hello", "Say bye"]) == ["Hi there", "Bye"]
+    t = plugin.totals()
+    # input is prompt + tool_use_prompt, output is candidates + thoughts, and the cached part of the prompt is cached.
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 950, 800, 440)
+    first = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    second = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=550, output_tokens=140)
+    assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
+
+
+def test_google_adk_plugin_skips_a_response_without_a_model_version_and_ignores_empty_usage(tmp_path):
+    pytest.importorskip("google.adk")
+    import asyncio
+
+    from saef.integrations.google_adk import SaefPlugin
+
+    log = tmp_path / "saef.jsonl"
+    plugin = SaefPlugin(region="eu-west-1", log_path=str(log))
+
+    async def feed():
+        for response in (
+            _adk_response("a", _adk_usage(prompt=1200, cached=800, candidates=300)),
+            _adk_response("b", _adk_usage(prompt=100, candidates=10), model_version=None),
+            _adk_response("c", None),
+            _adk_response("d", _adk_usage()),
+            # A cached count above the prompt count cannot make the uncached input negative.
+            _adk_response("e", _adk_usage(prompt=100, cached=400, candidates=10)),
+        ):
+            assert await plugin.after_model_callback(callback_context=None, llm_response=response) is None
+
+    asyncio.run(feed())
+    t = plugin.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 1, 400, 900, 310)
+    assert len(log.read_text().splitlines()) == 2
+
+
+def test_google_adk_plugin_error_is_logged_and_never_breaks_the_model_call(tmp_path, caplog):
+    pytest.importorskip("google.adk")
+    from saef.integrations.google_adk import SaefPlugin
+
+    plugin = SaefPlugin(log_path=str(tmp_path))
+    turns = [[_adk_response("Hi there", _adk_usage(prompt=1200, cached=800, candidates=300))]]
+    assert _adk_run(_adk_runner(plugin, turns), ["Say hello"]) == ["Hi there"]
+    assert "saef: could not estimate a Google ADK model call" in caplog.text
+    assert plugin.totals()["calls"] == 1

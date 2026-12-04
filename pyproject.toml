@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "saef"
 dynamic = ["version"]
-description = "Estimate the carbon and water footprint of AI API calls (OpenAI, Anthropic, LiteLLM, LangChain, LlamaIndex, Haystack, Pydantic AI, OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen, Strands Agents) with SAEF, per-token emission factors"
+description = "Estimate the carbon and water footprint of AI API calls (OpenAI, Anthropic, LiteLLM, LangChain, LlamaIndex, Haystack, Pydantic AI, OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen, Strands Agents, Google ADK) with SAEF, per-token emission factors"
 readme = "PYPI_README.md"
 requires-python = ">=3.9"
 license = "LicenseRef-SAEF-Data-NC-1.0 AND PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE-CODE", "LICENSE"]
 authors = [{ name = "Guillermo Llopis-Garcia", email = "guillermollopis@somaai.earth" }]
-keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "pydantic-ai", "openai-agents", "dspy", "crewai", "smolagents", "autogen", "strands-agents", "opentelemetry", "langfuse", "helicone", "openlit", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
+keywords = ["carbon-footprint", "ai-emissions", "llm", "scope-3", "csrd", "ghg-protocol", "emission-factors", "water-footprint", "openai", "anthropic", "litellm", "langchain", "llamaindex", "haystack", "pydantic-ai", "openai-agents", "dspy", "crewai", "smolagents", "autogen", "strands-agents", "google-adk", "opentelemetry", "langfuse", "helicone", "openlit", "mcp", "green-ai", "carbon-tracking", "ai-carbon-footprint", "sustainability"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -45,6 +45,7 @@ crewai = ["crewai>=1.15.46"]
 smolagents = ["smolagents>=1.26"]
 autogen = ["autogen-core>=0.7.5"]
 strands = ["strands-agents>=1.69"]
+google-adk = ["google-adk>=2.16"]
 test = ["pytest"]
 
 [project.scripts]

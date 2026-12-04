@@ -245,7 +245,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
-Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen and Strands Agents. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
+Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen, Strands Agents and Google ADK. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
 
 Pydantic AI, installed with `pip install "saef[pydantic-ai]"`. Pydantic AI already writes one OpenTelemetry span per model request with the GenAI token attributes, so it needs no module of its own: wrap your span exporter in `SaefSpanExporter` (see OpenTelemetry below) and pass its tracer provider to `Agent.instrument_all`, or to the `Instrumentation` capability of one agent. This example uses Pydantic AI's `FunctionModel` so it runs offline.
 
@@ -542,6 +542,62 @@ Hi there
 ```
 
 What is read: the `Usage` that Strands attaches to the assistant message it hands the hook. Strands passes each provider's counts through unchanged, so whether `inputTokens` already holds the cache counts differs by provider, and the totals say which: `inputTokens + outputTokens == totalTokens` means they are already inside it, as for OpenAI, Gemini, LiteLLM and llama.cpp, otherwise they are added to it, as for Bedrock and Anthropic, which report them beside the input count. That is Strands' own rule, the one it applies before writing its span attributes (`_total_prompt_tokens` in `strands/telemetry/metrics.py`, and the `Usage` docstring in `strands/types/event_loop.py`), and `saef.integrations.strands.total_prompt_tokens` is tested against it. Cache reads then get the cache credit, cache writes count as ordinary uncached input, and reasoning is inside `outputTokens`. The model is the model's own `model_id`, so a model without one, such as a SageMaker endpoint, is counted in `totals()["skipped_calls"]`. A failed call, a cancelled call and a call without usage are not counted. `Agent.structured_output()`, conversation compression and `Model.summarize()` do not fire the event, so their calls are not counted at all; and under a `ModelRouter`, `agent.model` names the first candidate rather than the model that ran, which is a known limitation of Strands' own routing. Strands' OpenTelemetry spans are an alternative: its `chat` span carries the cache-inclusive input count under the GenAI names, so `SaefSpanExporter` reads it correctly, and the exporter now skips the `invoke_agent`, `invoke_swarm`, `invoke_graph` and `bidi_session` spans, whose usage is the Agent's running total across every invocation of that Agent object and would otherwise be counted as extra calls.
+
+Google ADK, installed with `pip install "saef[google-adk]"`. `SaefPlugin` is an ADK plugin, which is application-wide, so one instance records every model call of every agent in the tree; an `LlmAgent(after_model_callback=...)` would have to be repeated on each agent. This example gives ADK an offline model, so it runs with no credentials and no network.
+
+```python
+import asyncio
+
+from google.adk.agents.llm_agent import LlmAgent
+from google.adk.apps.app import App
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_response import LlmResponse
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+from saef.integrations.google_adk import SaefPlugin
+
+plugin = SaefPlugin(region="eu-west-1")
+
+
+class OfflineLlm(BaseLlm):  # stands in for Gemini so the example runs offline
+    model: str = "gemini-2.5-flash"
+
+    async def generate_content_async(self, llm_request, stream=False):
+        yield LlmResponse(
+            content=types.ModelContent(parts=[types.Part.from_text(text="Hi there")]),
+            model_version="gemini-2.5-flash",
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=1200, cached_content_token_count=800,
+                candidates_token_count=300, total_token_count=1500),
+        )
+
+
+app = App(name="greeter", root_agent=LlmAgent(name="assistant", model=OfflineLlm()), plugins=[plugin])
+runner = Runner(app=app, session_service=InMemorySessionService())
+
+
+async def main():
+    session = await runner.session_service.create_session(app_name="greeter", user_id="u1")
+    message = types.Content(role="user", parts=[types.Part.from_text(text="Say hello")])
+    async for event in runner.run_async(user_id="u1", session_id=session.id, new_message=message):
+        if event.content and event.content.parts:
+            print(event.content.parts[0].text)
+
+
+asyncio.run(main())
+t = plugin.totals()
+print(t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"])
+print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
+```
+
+```text
+Hi there
+1 400 800 300
+8.354e-06 kg CO2e, 1.304e-05 high case
+```
+
+What is read: the `usage_metadata` on the `LlmResponse` ADK hands `after_model_callback`, read as ADK's own telemetry reads it (`TokenUsage.from_usage_metadata` in `google/adk/telemetry/_token_usage.py`). ADK normalizes every backend into the Gemini usage shape, Anthropic's separate cache counts folded into the prompt count and its thinking moved out of the output count (`_prompt_token_count` in `google/adk/models/anthropic_llm.py`), so one reading covers Gemini, Anthropic, LiteLLM and OpenAI. Input is `prompt_token_count` plus `tool_use_prompt_token_count`, the tokens of server-side tool results that Gemini reports outside the prompt count; output is `candidates_token_count` plus `thoughts_token_count`; and `cached_content_token_count` is a breakdown of the prompt count, so it gets the cache credit and is not added on top. Cache writes are inside the prompt count too and count as ordinary uncached input. `total_token_count` is never used, because it is the model's own sum. A streamed fragment (`partial`) carries no final usage and is not counted, so a streamed call is counted once, on the complete response; a response with no `usage_metadata` is not counted; a response with no `model_version` is counted in `totals()["skipped_calls"]`. A call answered by a `before_model_callback` never reaches the plugin and is not counted. An error while estimating is logged, which matters here because ADK re-raises a plugin error as a `RuntimeError` and would otherwise fail the model call. `SaefSpanExporter` is an alternative: ADK's `generate_content {model}` span carries the same counts under the GenAI names, and under ADK's default telemetry schema it is the only span per call that carries usage, the `invoke_agent` and `invoke_workflow` totals going to metrics rather than span attributes. Do not combine the two, and note that `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1` makes ADK write the usage on a `call_llm` span as well, which the exporter would count a second time.
 
 Observability tools: OpenTelemetry (OpenLIT, OpenLLMetry), Langfuse and Helicone. These put CO2e, energy and water next to the token and cost fields your observability tool already shows. Every per-call record from the integrations now also has `energy_kwh` (facility electricity, including cooling and overhead) and `totals()` sums it. The numbers are estimates from published benchmarks and grid data, never measurements, and each one is labelled as such.
 
