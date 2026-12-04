@@ -112,7 +112,7 @@ def test_reference_region_columns_match_the_calculator():
 CUSTOMER = [
     ("gpt-image-2", "image_generation_token_billed", "IMG-TOK-B"),
     ("gpt-image-2-tpp-rgba", "image_generation_token_billed", "IMG-TOK-B"),
-    ("img-1p-p-ev3", "text", "C"),
+    ("img-1p-p-ev3", "image_generation_token_billed", "IMG-TOK-B"),
     ("gpt-image-1.5-2025-12-16", "image_generation_token_billed", "IMG-TOK-B"),
     ("gpt-image-2.5-flare", "image_generation_token_billed", "IMG-TOK-B"),
     ("gpt-image-2.5-sunburst", "image_generation_token_billed", "IMG-TOK-B"),
@@ -124,6 +124,23 @@ CUSTOMER = [
     ("gpt-live-1.1-codex", "realtime_full_duplex", "FD-A"),
     ("TitanEmbeddingV2-Text", "embedding_text", "E-small"),
     ("TitanEmbeddingsG1-Image", "embedding_text;embedding_image", "E-large"),
+    ("Cohere Embed 4 Model", "embedding_text;embedding_image", "E-large"),
+    ("Cohere Embed Model 3 - Multilingual", "embedding_text", "E-large"),
+    ("Cohere Embed Model 3 - English", "embedding_text", "E-large"),
+    ("NovaMultiModalEmbeddings", "embedding_text;embedding_image", "E-large"),
+    ("amazon.nova-2-multimodal-embeddings-v1:0", "embedding_text;embedding_image", "E-large"),
+    ("Nova2.0Sonic", "realtime_turn_based", "RT-A"),
+]
+
+BEDROCK_TEXT = [
+    ("GPT-OSS-Safeguard-120B", "B"),
+    ("openai.gpt-oss-safeguard-20b", "A"),
+    ("Mistral7B", "A"),
+    ("Mixtral8x7B", "A"),
+    ("Mixtral8x22B", "B"),
+    ("moonshotai.kimi-k2.5", "C"),
+    ("Nova2.0Lite", "A"),
+    ("Nova2.0Pro", "B"),
 ]
 
 
@@ -132,9 +149,15 @@ def test_customer_names(model, mt, cls):
     assert saef.model_type_for(model) == (mt, cls)
 
 
-def test_img_1p_stays_unmapped_and_flagged():
-    assert _calc.map_model("img-1p-p-ev3")["is_default_fallback"]
-    e = saef.estimate_modality("img-1p-p-ev3", 3, "images", "eu-west-1")
+@pytest.mark.parametrize("model,cls", BEDROCK_TEXT)
+def test_bedrock_billing_names_text(model, cls):
+    m = _calc.map_model(model)
+    assert (m["model_type"], m["model_class"], m["is_default_fallback"]) == ("text", cls, False)
+
+
+def test_unmapped_image_name_routes_by_unit_and_is_flagged():
+    assert _calc.map_model("img-unknown-xyz")["is_default_fallback"]
+    e = saef.estimate_modality("img-unknown-xyz", 3, "images", "eu-west-1")
     assert (e.model_type, e.model_class, e.class_basis) == ("image_generation_diffusion", "D-large", "billing unit")
     assert any("unmapped" in w for w in e.warnings) and any("routed by the billing unit" in w for w in e.warnings)
 
