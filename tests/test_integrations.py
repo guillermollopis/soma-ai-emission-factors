@@ -2200,3 +2200,63 @@ def test_google_adk_plugin_does_not_count_a_call_answered_by_before_model_callba
 
     asyncio.run(main())
     assert (plugin.totals()["calls"], plugin.totals()["skipped_calls"]) == (0, 0)
+
+
+def _forwarder():
+    """One processor on the global tracer provider: frameworks cache their tracers, so tests swap its target."""
+    from opentelemetry.sdk.trace import SpanProcessor
+
+    class Forwarding(SpanProcessor):
+        target = None
+
+        def on_end(self, span):
+            if self.target is not None:
+                self.target.on_end(span)
+
+    global _FORWARDER
+    if _FORWARDER is None:
+        _FORWARDER = Forwarding()
+    return _FORWARDER
+
+
+_FORWARDER = None
+
+
+@pytest.fixture
+def global_span_exporter():
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry import trace as trace_api
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from saef.integrations.otel import SaefSpanExporter
+
+    provider = trace_api.get_tracer_provider()
+    if not isinstance(provider, TracerProvider):
+        provider = TracerProvider()
+        trace_api.set_tracer_provider(provider)
+    forwarder = _forwarder()
+    if forwarder not in provider._active_span_processor._span_processors:
+        provider.add_span_processor(forwarder)
+    mem = InMemorySpanExporter()
+    exporter = SaefSpanExporter(mem, region="eu-west-1")
+    forwarder.target = SimpleSpanProcessor(exporter)
+    yield exporter, mem
+    forwarder.target = None
+
+
+@pytest.mark.parametrize("schema", ["1", "2"])
+def test_otel_exporter_counts_a_google_adk_call_once_under_either_telemetry_schema(monkeypatch, global_span_exporter, schema):
+    # Under ADK's legacy schema the call_llm span repeats the usage of the generate_content span below it, and carries
+    # usage on its own when a before_model_callback answered, so the exporter counted a call twice or a call never made.
+    pytest.importorskip("google.adk")
+    exporter, mem = global_span_exporter
+    monkeypatch.setenv("ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN", schema)
+    from saef.integrations.google_adk import SaefPlugin
+
+    turns = [[_adk_response("Hi there", _adk_usage(prompt=1200, cached=800, candidates=300))]]
+    assert _adk_run(_adk_runner(SaefPlugin(), turns), ["Say hello"]) == ["Hi there"]
+    usage_spans = [s for s in mem.get_finished_spans() if "gen_ai.usage.input_tokens" in (s.attributes or {})]
+    assert len(usage_spans) == (2 if schema == "1" else 1)
+    t = exporter.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 800, 300)
