@@ -1585,7 +1585,8 @@ def test_smolagents_step_callback_reads_a_bedrock_raw_response_and_skips_steps_w
     callback(_smolagents_action_step(usage=(10, 5), raw=None, step_number=4), agent=NS(model=NS(model_id=None)))
     t = callback.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 300, 800, 40)
-    assert t["skipped_calls"] == 1
+    # The step with zero tokens and the step with no model name; the step with no usage made no completed call.
+    assert t["skipped_calls"] == 2
     d = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
                input_tokens=300, cached_input_tokens=800, output_tokens=40)
     assert t["kg_co2e"] == d.kg_co2e
@@ -2289,3 +2290,92 @@ def test_autogen_log_handler_skips_a_real_stream_that_reported_no_usage(autogen_
     assert "stream_options" not in seen[0]
     t = autogen_handler.totals()
     assert (t["calls"], t["skipped_calls"]) == (0, 1)
+
+
+def test_smolagents_step_callback_skips_real_calls_that_report_no_tokens():
+    # A model that sets no token_usage leaves the action step's usage at None and the planning step's at 0 and 0;
+    # both are real model calls that used to vanish from the totals instead of being counted as skipped.
+    pytest.importorskip("smolagents")
+    from smolagents import ToolCallingAgent
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    plan, answer = _smolagents_message("Plan: answer it"), _smolagents_message(None, "final_answer")
+    plan.token_usage = answer.token_usage = None
+    callback = SaefStepCallback(region="eu-west-1")
+    agent = ToolCallingAgent(tools=[], model=_smolagents_offline_model("gpt-4o", iter([plan, answer])),
+                             step_callbacks={MemoryStep: callback}, planning_interval=1, verbosity_level=-1)
+    assert agent.run("Sky colour?") == "blue"
+    t = callback.totals()
+    assert (t["calls"], t["skipped_calls"]) == (0, 2)
+
+
+def test_smolagents_step_callback_counts_a_real_streamed_run_without_cache_credit():
+    # A streamed call keeps no raw response, so smolagents' prompt count, cache reads inside, is all uncached input.
+    pytest.importorskip("smolagents")
+    httpx = pytest.importorskip("httpx")
+    from openai import OpenAI
+    from smolagents import OpenAIModel, ToolCallingAgent
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    usage = {"prompt_tokens": 1000, "completion_tokens": 100, "total_tokens": 1100,
+             "prompt_tokens_details": {"cached_tokens": 600}}
+
+    def chunk(delta, finish=None, with_usage=False):
+        c = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06",
+             "choices": [] if with_usage else [{"index": 0, "delta": delta, "finish_reason": finish}]}
+        if with_usage:
+            c["usage"] = usage
+        return c
+
+    bodies = [
+        [chunk({"role": "assistant", "content": "plan"}), chunk({}, "stop"), chunk({}, with_usage=True)],
+        [chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {
+            "name": "final_answer", "arguments": json.dumps({"answer": "4"})}}]}),
+         chunk({}, "tool_calls"), chunk({}, with_usage=True)],
+    ]
+    sent = []
+
+    def reply(request):
+        sent.append(request)
+        body = "".join(f"data: {json.dumps(c)}\n\n" for c in bodies[len(sent) - 1]) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+    callback = SaefStepCallback(region="eu-west-1")
+    client = OpenAI(api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(reply)))
+    agent = ToolCallingAgent(tools=[], model=OpenAIModel("gpt-4o", client=client), step_callbacks={MemoryStep: callback},
+                             stream_outputs=True, planning_interval=1, verbosity_level=-1)
+    assert agent.run("Double 2") == "4"
+    t = callback.totals()
+    assert len(sent) == 2
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 0, 2000, 0, 200)
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o": 2}
+
+
+def test_smolagents_step_callback_counts_a_managed_agent_passed_the_same_callback():
+    pytest.importorskip("smolagents")
+    httpx = pytest.importorskip("httpx")
+    from openai import OpenAI
+    from smolagents import OpenAIModel, ToolCallingAgent
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    sent = []
+
+    def reply(request):
+        sent.append(request)
+        name, args = ("helper", {"task": "compute"}) if len(sent) == 1 else ("final_answer", {"answer": "4"})
+        return httpx.Response(200, json=_smolagents_bodies((name, args, (1000, 100, 600)))[0])
+
+    callback = SaefStepCallback(region="eu-west-1")
+    model = OpenAIModel("gpt-4o", client=OpenAI(api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(reply))))
+    helper = ToolCallingAgent(tools=[], model=model, name="helper", description="Computes things.",
+                              step_callbacks={MemoryStep: callback}, verbosity_level=-1)
+    manager = ToolCallingAgent(tools=[], model=model, managed_agents=[helper], step_callbacks={MemoryStep: callback},
+                               verbosity_level=-1)
+    assert manager.run("Double 2") == "4"
+    t = callback.totals()
+    # The manager's call to the helper, the helper's own call, and the manager's final call: three HTTP calls.
+    assert len(sent) == 3
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (3, 1200, 1800, 300)

@@ -16,6 +16,7 @@ callback to each agent you want counted.
 import logging
 
 from smolagents.memory import ActionStep, PlanningStep
+from smolagents.utils import AgentMaxStepsError
 
 from .. import SaefError
 from ._base import Tracker
@@ -37,9 +38,10 @@ class SaefStepCallback:
     model_output_message carries the raw response (every API model that is not streamed) is read with
     saef.integrations.openai.usage_from_response, which knows for each provider whether the input count includes
     cache reads. The step's TokenUsage is the fallback, and it gets no cache credit. The model is the served model id
-    from the raw response, falling back to the agent's model_id. Steps without token usage, which includes task
-    steps, final answer steps and a step whose model call failed, are not counted; a step with usage but no model
-    name anywhere is counted in totals()["skipped_calls"]."""
+    from the raw response, falling back to the agent's model_id. Task steps, final answer steps and an action step
+    whose model call failed made no completed model call and are not counted. A planning step, or an action step
+    with a model output, whose call reported no tokens, as a model that sets no token_usage or a stream without a
+    usage chunk does, is counted in totals()["skipped_calls"], as is a step with usage but no model name anywhere."""
 
     def __init__(self, region=None, log_path=None):
         self._tracker = Tracker(region=region, log_path=log_path)
@@ -61,20 +63,20 @@ class SaefStepCallback:
         if not isinstance(step, (ActionStep, PlanningStep)):
             return
         usage = step.token_usage
-        if usage is None:
+        called = (isinstance(step, PlanningStep) or step.model_output_message is not None
+                  or isinstance(step.error, AgentMaxStepsError))
+        if usage is None and not called:
             return
         model_id = getattr(getattr(agent, "model", None), "model_id", None)
         raw = getattr(step.model_output_message, "raw", None)
-        model, inp, cached, out = None, _num(usage.input_tokens), 0, _num(usage.output_tokens)
+        model, inp, cached, out = None, _num(getattr(usage, "input_tokens", 0)), 0, _num(getattr(usage, "output_tokens", 0))
         if raw is not None:
             try:
                 model, inp, cached, out = usage_from_response(raw)
             except SaefError:
                 pass
         model = model or model_id
-        if inp + cached + out <= 0:
-            return
-        if not isinstance(model, str) or not model:
+        if inp + cached + out <= 0 or not isinstance(model, str) or not model:
             self._tracker.skip()
             return
         extra = {"step_number": step.step_number} if isinstance(step, ActionStep) else None
