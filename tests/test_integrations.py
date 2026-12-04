@@ -1915,7 +1915,7 @@ def test_otel_exporter_skips_the_strands_agent_span_that_repeats_its_calls_usage
     finally:
         trace_api._TRACER_PROVIDER = previous
     spans = {s.name: s.attributes for s in mem.get_finished_spans()}
-    # The agent span's usage is the Agent's running total, 2400 input tokens after the second call, not one call's.
+    # The agent span's usage is the Agent's running total, 2000 input tokens after the second call, not one call's.
     assert spans["invoke_agent Strands Agents"]["gen_ai.usage.input_tokens"] == 2000
     assert "saef.co2e_g" not in spans["invoke_agent Strands Agents"]
     assert "saef.co2e_g" in spans["chat"]
