@@ -27,31 +27,46 @@ def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def usage_split(usage):
+    """(uncached_input, cached_input, output) from ADK's usage metadata.
+
+    Input is prompt_token_count plus tool_use_prompt_token_count, and cached_content_token_count is a breakdown of
+    the prompt count. Gemini and ADK's Anthropic backend keep thoughts_token_count apart from candidates_token_count,
+    but ADK's OpenAI and LiteLLM backends put the reasoning count there while candidates_token_count, OpenAI's
+    completion_tokens, already includes it (google/adk/integrations/openai/_openai_llm.py says so); total_token_count
+    tells the two apart, as Strands' rule does for cache counts."""
+    inp = _num(usage.prompt_token_count) + _num(usage.tool_use_prompt_token_count)
+    candidates, thoughts = _num(usage.candidates_token_count), _num(usage.thoughts_token_count)
+    out = candidates if thoughts and _num(usage.total_token_count) == inp + candidates else candidates + thoughts
+    cached = min(_num(usage.cached_content_token_count), inp)
+    return inp - cached, cached, out
+
+
 class SaefPlugin(BasePlugin):
     """Records one estimate per completed model call, from the LlmResponse that ADK hands after_model_callback.
 
     region defaults to env SAEF_REGION, then 'global-average'. ADK normalizes every backend, Gemini, Anthropic,
-    LiteLLM and OpenAI, into the Gemini usage shape, and reads it as ADK's own telemetry does
-    (`TokenUsage.from_usage_metadata` in google/adk/telemetry/_token_usage.py): input is
-    prompt_token_count plus tool_use_prompt_token_count, output is candidates_token_count plus
-    thoughts_token_count, and cached_content_token_count is a breakdown of prompt_token_count, so it gets the cache
-    credit and is not added on top. Cache writes are part of prompt_token_count too and count as ordinary uncached
-    input. total_token_count is never used, because it is the model's own sum.
+    LiteLLM and OpenAI, into the Gemini usage shape, read as in usage_split: input is prompt_token_count plus
+    tool_use_prompt_token_count, cached_content_token_count is a breakdown of the prompt count, so it gets the cache
+    credit and is not added on top, and cache writes are part of the prompt count and count as ordinary uncached
+    input. Output is candidates_token_count plus thoughts_token_count, except where total_token_count shows that the
+    reasoning is already inside candidates_token_count, as from ADK's OpenAI and LiteLLM backends. The model is the
+    response's model_version, else the model the request named (ADK's OpenAI chat backend sets no model_version).
 
     One model call is counted once. Streamed fragments (partial) are never counted. Usage is cumulative within a call,
     and a call can hand over more than one complete response (with ADK_DISABLE_PROGRESSIVE_SSE_STREAMING each text
     run and each function call is a complete response carrying the call's usage so far, and LiteLLM splits text and
     tool calls into two), so the first complete response with usage is counted and the call's later ones are not.
     A call that ends with no usage at all is counted in totals()["skipped_calls"] when the run ends, as is a call
-    whose response has no model_version. On a live (bidi) connection every response that carries usage is counted.
-    A call answered by a before_model_callback never reaches this plugin and is not counted. An error while
-    estimating is logged and never fails the model call, which it otherwise would: ADK re-raises a plugin error as a
-    RuntimeError."""
+    with no model name. On a live (bidi) connection every response that carries usage is counted. A call answered
+    by a before_model_callback never reaches this plugin and is not counted. An error while estimating is logged and
+    never fails the model call, which it otherwise would: ADK re-raises a plugin error as a RuntimeError."""
 
     def __init__(self, region=None, log_path=None, name="saef"):
         super().__init__(name=name)
         self._tracker = Tracker(region=region, log_path=log_path)
-        # invocation id -> {id(event actions): [event actions, counted]}. ADK gives every response of one model call
+        # invocation id -> {id(event actions): [event actions, state, requested model]}, where state is None before
+        # a response, False after one without usage and True once counted. ADK gives the callbacks of one model call
         # the same EventActions object, which is held here so its id is not reused before the run ends.
         self._calls = {}
 
@@ -60,6 +75,18 @@ class SaefPlugin(BasePlugin):
 
     def reset(self):
         self._tracker.reset()
+
+    def _call(self, callback_context):
+        actions = callback_context.actions
+        calls = self._calls.setdefault(callback_context.invocation_id, {})
+        return calls.setdefault(id(actions), [actions, None, None])
+
+    async def before_model_callback(self, *, callback_context, llm_request):
+        try:
+            self._call(callback_context)[2] = llm_request.model
+        except Exception:
+            logger.exception("saef: could not read a Google ADK model request")
+        return None
 
     async def after_model_callback(self, *, callback_context, llm_response):
         try:
@@ -77,7 +104,7 @@ class SaefPlugin(BasePlugin):
     def _finish(self, invocation_context):
         try:
             calls = self._calls.pop(invocation_context.invocation_id, {})
-            for _ in range(sum(not counted for _, counted in calls.values())):
+            for _ in range(sum(state is False for _, state, _ in calls.values())):
                 self._tracker.skip()
         except Exception:
             logger.exception("saef: could not close a Google ADK run")
@@ -86,23 +113,18 @@ class SaefPlugin(BasePlugin):
         if llm_response.partial:
             return
         usage = llm_response.usage_metadata
-        inp = out = cached = 0
-        if usage is not None:
-            inp = _num(usage.prompt_token_count) + _num(usage.tool_use_prompt_token_count)
-            out = _num(usage.candidates_token_count) + _num(usage.thoughts_token_count)
-            cached = min(_num(usage.cached_content_token_count), inp)
+        inp, cached, out = usage_split(usage) if usage is not None else (0, 0, 0)
+        requested = None
         if not llm_response.live_session_id:
-            actions = callback_context.actions
-            calls = self._calls.setdefault(callback_context.invocation_id, {})
-            call = calls.setdefault(id(actions), [actions, False])
+            call = self._call(callback_context)
             if call[1]:
                 return
-            if inp + out > 0:
-                call[1] = True
-        if inp + out <= 0:
+            call[1] = inp + cached + out > 0
+            requested = call[2]
+        if inp + cached + out <= 0:
             return
-        model = llm_response.model_version
+        model = llm_response.model_version or requested
         if not isinstance(model, str) or not model:
             self._tracker.skip()
             return
-        self._tracker.record(model, inp - cached, out, cached)
+        self._tracker.record(model, inp, out, cached)

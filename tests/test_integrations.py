@@ -2479,3 +2479,53 @@ def test_autogen_log_handler_reads_a_real_anthropic_client_response(autogen_hand
     # Anthropic's input_tokens exclude the cache: 100 plus 200 written is uncached input, 800 read is cached.
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 300, 800, 40)
     assert list(t["by_model"]) == ["claude-sonnet-4-5-20250929"]
+
+
+def test_google_adk_plugin_reads_adks_real_openai_backend():
+    # ADK's OpenAILlm sets no model_version, so every call used to be skipped, and it reports the reasoning count in
+    # thoughts_token_count while completion_tokens, its candidates_token_count, already includes it.
+    pytest.importorskip("google.adk")
+    pytest.importorskip("openai")
+    openai_llm = pytest.importorskip("google.adk.integrations.openai")
+    httpx = pytest.importorskip("httpx")
+    from openai import AsyncOpenAI
+    from saef.integrations.google_adk import SaefPlugin
+
+    def reply(request):
+        return httpx.Response(200, json={
+            "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "o4-mini-2025-04-16",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hi there"}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500,
+                      "prompt_tokens_details": {"cached_tokens": 600},
+                      "completion_tokens_details": {"reasoning_tokens": 400}},
+        })
+
+    client = AsyncOpenAI(api_key="test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+    plugin = SaefPlugin(region="eu-west-1")
+    runner = _adk_runner(plugin, [])
+    runner.app.root_agent.model = openai_llm.OpenAILlm(model="o4-mini", client=client)
+    assert _adk_run(runner, ["Say hello"]) == ["Hi there"]
+    t = plugin.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 0, 400, 600, 500)
+    assert list(t["by_model"]) == ["o4-mini"]
+
+
+@pytest.mark.parametrize("usage, expected", [
+    # Gemini: thoughts are apart from candidates, and the total counts both.
+    (dict(prompt_token_count=1000, cached_content_token_count=600, candidates_token_count=100,
+          thoughts_token_count=400, tool_use_prompt_token_count=50, total_token_count=1550), (450, 600, 500)),
+    # ADK's OpenAI and LiteLLM backends: completion_tokens, reasoning inside, plus the reasoning count again.
+    (dict(prompt_token_count=1000, cached_content_token_count=600, candidates_token_count=500,
+          thoughts_token_count=400, total_token_count=1500), (400, 600, 500)),
+    # Anthropic through ADK: thinking moved out of the candidates, total is prompt plus all output.
+    (dict(prompt_token_count=1100, cached_content_token_count=800, candidates_token_count=40,
+          thoughts_token_count=60, total_token_count=1200), (300, 800, 100)),
+    # No total reported: taken as the Gemini shape.
+    (dict(prompt_token_count=100, candidates_token_count=10, thoughts_token_count=5), (100, 0, 15)),
+])
+def test_google_adk_usage_split_tells_disjoint_from_overlapping_reasoning(usage, expected):
+    pytest.importorskip("google.adk")
+    from google.genai import types
+    from saef.integrations.google_adk import usage_split
+
+    assert usage_split(types.GenerateContentResponseUsageMetadata(**usage)) == expected
