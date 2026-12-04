@@ -1766,3 +1766,158 @@ def test_autogen_log_handler_error_is_logged_and_never_breaks_the_call(tmp_path,
     assert "saef: could not estimate AutoGen" in caplog.text
     assert handler.totals()["calls"] == 1
 
+
+def _strands_offline_model(model_id, turns):
+    """A Strands model that yields the stream events the event loop reads, so no provider is called."""
+    pytest.importorskip("strands")
+    from strands.models.model import Model
+
+    class Offline(Model):
+        def __init__(self):
+            self.config = {"model_id": model_id} if model_id else {}
+            self._turns = iter(turns)
+
+        def update_config(self, **model_config):
+            self.config.update(model_config)
+
+        def get_config(self):
+            return self.config
+
+        async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+            raise NotImplementedError
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            usage, stop_reason, tool_use = next(self._turns)
+            yield {"messageStart": {"role": "assistant"}}
+            if tool_use:
+                yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t1", "name": "double"}}}}
+                yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps({"x": 2})}}}}
+            else:
+                yield {"contentBlockDelta": {"delta": {"text": "4"}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": stop_reason}}
+            yield {"metadata": {"usage": usage, "metrics": {"latencyMs": 1}}}
+
+    return Offline()
+
+
+# Bedrock reports cache reads and writes beside inputTokens, so inputTokens + outputTokens != totalTokens.
+STRANDS_BEDROCK_USAGE = {"inputTokens": 100, "outputTokens": 300, "totalTokens": 1300,
+                         "cacheReadInputTokens": 800, "cacheWriteInputTokens": 100}
+# OpenAI counts cache reads inside inputTokens, so the totals agree and nothing is added.
+STRANDS_OPENAI_USAGE = {"inputTokens": 1000, "outputTokens": 200, "totalTokens": 1200, "cacheReadInputTokens": 600}
+
+
+def test_strands_hooks_count_each_model_call_by_the_providers_own_cache_rule():
+    pytest.importorskip("strands")
+    from strands import Agent, tool
+    from saef.integrations.strands import SaefHooks
+
+    @tool
+    def double(x: int) -> int:
+        """Doubles a number."""
+        return 2 * x
+
+    hooks = SaefHooks(region="eu-west-1")
+    model = _strands_offline_model("us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                                  [(STRANDS_BEDROCK_USAGE, "tool_use", True), (STRANDS_OPENAI_USAGE, "end_turn", False)])
+    agent = Agent(model=model, tools=[double], hooks=[hooks], callback_handler=None)
+    assert str(agent("Double 2")).strip() == "4"
+    t = hooks.totals()
+    # Bedrock: 100 + 800 + 100 = 1000 prompt, 800 of it cached. OpenAI: 1000 prompt, 600 of it cached.
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 600, 1400, 500)
+    bedrock = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+                     input_tokens=200, cached_input_tokens=800, output_tokens=300)
+    openai = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+                    input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    assert t["kg_co2e"] == pytest.approx(bedrock.kg_co2e + openai.kg_co2e)
+    hooks.reset()
+    assert hooks.totals()["calls"] == 0
+
+
+@pytest.mark.parametrize("usage, expected", [
+    ({"inputTokens": 100, "outputTokens": 40, "totalTokens": 140}, 100),
+    ({"inputTokens": 100, "outputTokens": 40, "totalTokens": 140, "cacheReadInputTokens": 30}, 100),
+    ({"inputTokens": 100, "outputTokens": 40, "totalTokens": 940, "cacheReadInputTokens": 800}, 900),
+    ({"inputTokens": 100, "outputTokens": 40, "totalTokens": 1040, "cacheReadInputTokens": 800,
+      "cacheWriteInputTokens": 100}, 1000),
+])
+def test_strands_total_prompt_tokens_follows_the_frameworks_own_rule(usage, expected):
+    pytest.importorskip("strands")
+    from strands.telemetry.metrics import _total_prompt_tokens
+    from saef.integrations.strands import total_prompt_tokens
+
+    assert total_prompt_tokens(usage) == expected == _total_prompt_tokens(usage)
+
+
+def _strands_after_model_call(usage, model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0", exception=None):
+    from strands.hooks import AfterModelCallEvent
+
+    message = {"role": "assistant", "content": [{"text": "Hi"}]}
+    if usage is not None:
+        message["metadata"] = {"usage": usage, "metrics": {"latencyMs": 1}}
+    stop = None if exception else AfterModelCallEvent.ModelStopResponse(message=message, stop_reason="end_turn")
+    return AfterModelCallEvent(agent=NS(model=_strands_offline_model(model_id, [])), stop_response=stop,
+                               exception=exception)
+
+
+def test_strands_hooks_skip_a_model_without_an_id_and_ignore_failed_and_empty_calls(tmp_path):
+    pytest.importorskip("strands")
+    from saef.integrations.strands import SaefHooks
+
+    log = tmp_path / "saef.jsonl"
+    hooks = SaefHooks(region="eu-west-1", log_path=str(log))
+    hooks.record(_strands_after_model_call(STRANDS_OPENAI_USAGE))
+    hooks.record(_strands_after_model_call(STRANDS_OPENAI_USAGE, model_id=None))
+    hooks.record(_strands_after_model_call(None))
+    hooks.record(_strands_after_model_call({"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}))
+    hooks.record(_strands_after_model_call(None, exception=RuntimeError("provider down")))
+    t = hooks.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 1, 400, 600, 200)
+    assert len([line for line in log.read_text().splitlines()]) == 1
+
+
+def test_strands_hooks_error_is_logged_and_never_breaks_the_model_call(tmp_path, caplog):
+    pytest.importorskip("strands")
+    from strands import Agent
+    from saef.integrations.strands import SaefHooks
+
+    hooks = SaefHooks(log_path=str(tmp_path))
+    model = _strands_offline_model("openai/gpt-4o", [(STRANDS_OPENAI_USAGE, "end_turn", False)])
+    agent = Agent(model=model, hooks=[hooks], callback_handler=None)
+    assert str(agent("Sky colour?")).strip() == "4"
+    assert "saef: could not estimate a Strands model call" in caplog.text
+    assert hooks.totals()["calls"] == 1
+
+
+
+def test_otel_exporter_skips_the_strands_agent_span_that_repeats_its_calls_usage():
+    pytest.importorskip("strands")
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry import trace as trace_api
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from strands import Agent
+    from saef.integrations.otel import SaefSpanExporter
+
+    mem = InMemorySpanExporter()
+    exporter = SaefSpanExporter(mem, region="eu-west-1")
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    previous = trace_api.get_tracer_provider()
+    trace_api._TRACER_PROVIDER = provider
+    try:
+        turns = [(STRANDS_OPENAI_USAGE, "end_turn", False) for _ in range(2)]
+        agent = Agent(model=_strands_offline_model("gpt-4o", turns), callback_handler=None)
+        agent("one")
+        agent("two")
+    finally:
+        trace_api._TRACER_PROVIDER = previous
+    spans = {s.name: s.attributes for s in mem.get_finished_spans()}
+    # The agent span's usage is the Agent's running total, 2400 input tokens after the second call, not one call's.
+    assert spans["invoke_agent Strands Agents"]["gen_ai.usage.input_tokens"] == 2000
+    assert "saef.co2e_g" not in spans["invoke_agent Strands Agents"]
+    assert "saef.co2e_g" in spans["chat"]
+    t = exporter.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1200, 400)

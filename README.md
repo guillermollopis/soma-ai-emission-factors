@@ -245,7 +245,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
-Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents and AutoGen. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
+Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen and Strands Agents. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
 
 Pydantic AI, installed with `pip install "saef[pydantic-ai]"`. Pydantic AI already writes one OpenTelemetry span per model request with the GenAI token attributes, so it needs no module of its own: wrap your span exporter in `SaefSpanExporter` (see OpenTelemetry below) and pass its tracer provider to `Agent.instrument_all`, or to the `Instrumentation` capability of one agent. This example uses Pydantic AI's `FunctionModel` so it runs offline.
 
@@ -495,6 +495,53 @@ Hi there
 ```
 
 What is read: the provider's own response, which the event carries whole. AutoGen's `RequestUsage` holds only `prompt_tokens` and `completion_tokens` (`autogen_core/models/_types.py`) and no client reads a cache field into it, so on its own it would over-charge OpenAI and Azure, whose `prompt_tokens` includes cache reads, and lose Anthropic's cache reads entirely, because its `input_tokens` excludes them (`_openai_client.py`, `_anthropic_client.py` in `autogen_ext/models/`). A non-streamed call logs `response=result.model_dump()`, the provider object itself, so saef reads it with the same reader it uses for a bare API response: cache reads get the cache credit, Anthropic and Bedrock cache writes are added back to the input, and the model is the served model id. The event's own counts are the fallback for a client whose response has no usage block, such as Ollama. A streamed call logs an `LLMStreamEndEvent` whose response is AutoGen's own `CreateResult`, which has no model field, and the event does not carry the model either, so streamed calls are counted in `totals()["skipped_calls"]` rather than guessed; `AssistantAgent` streams only with `model_client_stream=True`. An OpenAI stream without `stream_options` `include_usage` reports no tokens at all and is not counted. AutoGen's own OpenTelemetry spans (`create_agent`, `invoke_agent`, `execute_tool`) carry no token counts, so `SaefSpanExporter` neither helps nor double counts here; if you would rather instrument the provider SDK, an instrumentation that writes GenAI or OpenInference LLM spans works with the exporter, and AutoGen adds no competing usage-bearing parent span. An error while estimating is logged and never fails the model call.
+
+Strands Agents (AWS), installed with `pip install "saef[strands]"`. `SaefHooks` is a Strands hook provider. Strands fires one `AfterModelCallEvent` per call to the model, a retried attempt included, because that attempt was billed too, so one record per event is one record per call. Pass it in `Agent(hooks=[...])`, or register `hooks.record` on an agent you already built with `agent.add_hook(hooks.record, AfterModelCallEvent)`. Use this or the OpenTelemetry exporter below, not both, or every call is counted twice. This example gives Strands an offline model, which is all a model provider has to be: a `Model` that yields the stream events the event loop reads.
+
+```python
+from saef.integrations.strands import SaefHooks
+from strands import Agent
+from strands.models.model import Model
+
+hooks = SaefHooks(region="eu-west-1")
+
+
+class OfflineModel(Model):  # stands in for a provider so the example runs offline
+    config = {"model_id": "gpt-4o"}
+
+    def update_config(self, **model_config):
+        self.config.update(model_config)
+
+    def get_config(self):
+        return self.config
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise NotImplementedError
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockDelta": {"delta": {"text": "Hi there"}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+        yield {"metadata": {"usage": {"inputTokens": 1200, "outputTokens": 300, "totalTokens": 1500,
+                                      "cacheReadInputTokens": 800},
+                            "metrics": {"latencyMs": 1}}}
+
+
+agent = Agent(model=OfflineModel(), hooks=[hooks], callback_handler=None)
+print(str(agent("Say hello")).strip())
+t = hooks.totals()
+print(t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"])
+print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
+```
+
+```text
+Hi there
+1 400 800 300
+2.894e-05 kg CO2e, 4.433e-05 high case
+```
+
+What is read: the `Usage` that Strands attaches to the assistant message it hands the hook. Strands passes each provider's counts through unchanged, so whether `inputTokens` already holds the cache counts differs by provider, and the totals say which: `inputTokens + outputTokens == totalTokens` means they are already inside it, as for OpenAI, Gemini, LiteLLM and llama.cpp, otherwise they are added to it, as for Bedrock and Anthropic, which report them beside the input count. That is Strands' own rule, the one it applies before writing its span attributes (`_total_prompt_tokens` in `strands/telemetry/metrics.py`, and the `Usage` docstring in `strands/types/event_loop.py`), and `saef.integrations.strands.total_prompt_tokens` is tested against it. Cache reads then get the cache credit, cache writes count as ordinary uncached input, and reasoning is inside `outputTokens`. The model is the model's own `model_id`, so a model without one, such as a SageMaker endpoint, is counted in `totals()["skipped_calls"]`. A failed call, a cancelled call and a call without usage are not counted. `Agent.structured_output()`, conversation compression and `Model.summarize()` do not fire the event, so their calls are not counted at all; and under a `ModelRouter`, `agent.model` names the first candidate rather than the model that ran, which is a known limitation of Strands' own routing. Strands' OpenTelemetry spans are an alternative: its `chat` span carries the cache-inclusive input count under the GenAI names, so `SaefSpanExporter` reads it correctly, and the exporter now skips the `invoke_agent`, `invoke_swarm`, `invoke_graph` and `bidi_session` spans, whose usage is the Agent's running total across every invocation of that Agent object and would otherwise be counted as extra calls.
 
 Observability tools: OpenTelemetry (OpenLIT, OpenLLMetry), Langfuse and Helicone. These put CO2e, energy and water next to the token and cost fields your observability tool already shows. Every per-call record from the integrations now also has `energy_kwh` (facility electricity, including cooling and overhead) and `totals()` sums it. The numbers are estimates from published benchmarks and grid data, never measurements, and each one is labelled as such.
 

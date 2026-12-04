@@ -40,6 +40,13 @@ OI_CACHE_WRITE_KEYS = ("llm.token_count.prompt_details.cache_write",)
 OI_MODEL_KEYS = ("llm.response.model_name", "llm.model_name", "llm.request.model_name")
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
 MARKER = "saef.co2e_g"
+OPERATION_KEY = "gen_ai.operation.name"
+# Spans that repeat the token usage of the model calls below them, so counting them would count those calls twice.
+# Strands Agents puts its Agent's accumulated usage, which grows with every invocation of the same Agent, on the
+# container span as well as each call's own usage on the chat span (end_agent_span in strands/telemetry/tracer.py).
+AGGREGATING_SPANS = {
+    ("strands-agents", op) for op in ("invoke_agent", "invoke_swarm", "invoke_graph", "bidi_session")
+}
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +91,11 @@ def usage_from_attributes(attrs, input_includes_cache=True):
     if not isinstance(model, str) or not model or inp + read + out <= 0:
         return None
     return model, inp, read, out
+
+
+def aggregates_child_usage(attrs):
+    """Whether the span's usage is the total of the model calls below it rather than one call's own."""
+    return (_first(attrs, PROVIDER_KEYS), attrs.get(OPERATION_KEY)) in AGGREGATING_SPANS
 
 
 def input_includes_cache(span):
@@ -154,7 +166,9 @@ class SaefSpanExporter(SpanExporter):
     knows it (the cloud provider is taken from gen_ai.provider.name, for example aws.bedrock), otherwise the default.
     The resource's cloud.region is not used, because it says where your service runs, not where the model runs.
     Spans without usage, or for models out of scope, pass through unchanged. Spans that already carry saef.co2e_g are
-    not estimated again. If your instrumentations write usage on both a parent and a child span, both are counted.
+    not estimated again. The container spans in saef.integrations.otel.AGGREGATING_SPANS, which repeat the usage of
+    the model calls below them, are skipped. Any other parent span that your instrumentations give usage of its own
+    is counted as well as its children.
 
     input_includes_cache(span) says whether a span's input token count includes cached tokens. The default follows the
     semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache."""
@@ -172,7 +186,7 @@ class SaefSpanExporter(SpanExporter):
 
     def _enrich(self, span):
         attrs = span.attributes or {}
-        if MARKER in attrs:
+        if MARKER in attrs or aggregates_child_usage(attrs):
             return span
         usage = usage_from_attributes(attrs, self._includes_cache(span))
         if usage is None:
