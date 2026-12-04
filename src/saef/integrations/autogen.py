@@ -43,9 +43,9 @@ class SaefLogHandler(logging.Handler):
 
     A streamed call logs an LLMStreamEndEvent whose response is AutoGen's own CreateResult, which has no model
     field, and AutoGen does not pass the model to the event either, so streamed calls are counted in
-    totals()["skipped_calls"] rather than guessed. AssistantAgent streams only with model_client_stream=True.
-    Events without token usage, which is what an OpenAI stream reports without stream_options include_usage, are not
-    counted."""
+    totals()["skipped_calls"] rather than guessed. AssistantAgent streams only with model_client_stream=True. Each
+    event is one call to the provider, so an event without token usage, which is what an OpenAI stream reports
+    unless include_usage is set, is counted in totals()["skipped_calls"] too."""
 
     def __init__(self, region=None, log_path=None):
         super().__init__(level=logging.INFO)
@@ -75,9 +75,7 @@ class SaefLogHandler(logging.Handler):
         except SaefError:
             if isinstance(response, dict):
                 model = response.get("model")
-        if inp + cached + out <= 0:
-            return
-        if not isinstance(model, str) or not model:
+        if inp + cached + out <= 0 or not isinstance(model, str) or not model:
             self._tracker.skip()
             return
         agent_id = event.kwargs.get("agent_id")

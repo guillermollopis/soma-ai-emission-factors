@@ -1725,7 +1725,8 @@ AUTOGEN_CREATE_RESULT = {"finish_reason": "stop", "content": "Hi", "cached": Fal
     (AUTOGEN_ANTHROPIC, (100, 40), ("claude-sonnet-4-5-20250929", 300, 800, 40)),
     (AUTOGEN_OLLAMA, (500, 60), ("llama3.1:70b", 500, 0, 60)),
     (AUTOGEN_CREATE_RESULT, (90, 10), None),
-    (dict(AUTOGEN_OPENAI, usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}), (0, 0), "nothing"),
+    # One event is one provider call, so a call that reported no tokens is skipped, not silently dropped.
+    (dict(AUTOGEN_OPENAI, usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}), (0, 0), None),
 ])
 def test_autogen_log_handler_reads_each_client_response_shape(autogen_handler, response, counts, expected):
     import logging as _logging
@@ -1736,9 +1737,7 @@ def test_autogen_log_handler_reads_each_client_response_shape(autogen_handler, r
     _logging.getLogger(EVENT_LOGGER_NAME).info(LLMCallEvent(
         messages=[], response=response, prompt_tokens=counts[0], completion_tokens=counts[1]))
     t = autogen_handler.totals()
-    if expected == "nothing":
-        assert (t["calls"], t["skipped_calls"]) == (0, 0)
-    elif expected is None:
+    if expected is None:
         assert (t["calls"], t["skipped_calls"]) == (0, 1)
     else:
         model, inp, cached, out = expected
@@ -2260,3 +2259,33 @@ def test_otel_exporter_counts_a_google_adk_call_once_under_either_telemetry_sche
     assert len(usage_spans) == (2 if schema == "1" else 1)
     t = exporter.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 800, 300)
+
+
+def test_autogen_log_handler_skips_a_real_stream_that_reported_no_usage(autogen_handler):
+    # AutoGen asks for stream usage only with include_usage, so by default a streamed OpenAI call logs 0 and 0 tokens;
+    # it used to vanish from the totals instead of being counted as skipped.
+    pytest.importorskip("autogen_agentchat")
+    pytest.importorskip("autogen_ext.models.openai")
+    httpx = pytest.importorskip("httpx")
+    import asyncio
+
+    from autogen_agentchat.agents import AssistantAgent
+
+    chunks = [
+        {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hi there"}, "finish_reason": None}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-4o-2024-08-06",
+         "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+    ]
+    seen = []
+
+    def reply(request):
+        seen.append(json.loads(request.content))
+        body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+
+    agent = AssistantAgent("assistant", model_client=_autogen_client(reply), model_client_stream=True)
+    assert asyncio.run(agent.run(task="Say hello")).messages[-1].content == "Hi there"
+    assert "stream_options" not in seen[0]
+    t = autogen_handler.totals()
+    assert (t["calls"], t["skipped_calls"]) == (0, 1)
