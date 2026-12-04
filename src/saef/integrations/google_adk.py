@@ -38,15 +38,22 @@ class SaefPlugin(BasePlugin):
     credit and is not added on top. Cache writes are part of prompt_token_count too and count as ordinary uncached
     input. total_token_count is never used, because it is the model's own sum.
 
-    A streamed fragment (partial) and a response without usage are not counted, so a streamed call is counted once,
-    on the complete response that carries the whole call's usage. A response without model_version is counted in
-    totals()["skipped_calls"]. A call answered by a before_model_callback never reaches this plugin and is not
-    counted. An error while estimating is logged and never fails the model call, which it otherwise would: ADK
-    re-raises a plugin error as a RuntimeError."""
+    One model call is counted once. Streamed fragments (partial) are never counted. Usage is cumulative within a call,
+    and a call can hand over more than one complete response (with ADK_DISABLE_PROGRESSIVE_SSE_STREAMING each text
+    run and each function call is a complete response carrying the call's usage so far, and LiteLLM splits text and
+    tool calls into two), so the first complete response with usage is counted and the call's later ones are not.
+    A call that ends with no usage at all is counted in totals()["skipped_calls"] when the run ends, as is a call
+    whose response has no model_version. On a live (bidi) connection every response that carries usage is counted.
+    A call answered by a before_model_callback never reaches this plugin and is not counted. An error while
+    estimating is logged and never fails the model call, which it otherwise would: ADK re-raises a plugin error as a
+    RuntimeError."""
 
     def __init__(self, region=None, log_path=None, name="saef"):
         super().__init__(name=name)
         self._tracker = Tracker(region=region, log_path=log_path)
+        # invocation id -> {id(event actions): [event actions, counted]}. ADK gives every response of one model call
+        # the same EventActions object, which is held here so its id is not reused before the run ends.
+        self._calls = {}
 
     def totals(self):
         return self._tracker.totals()
@@ -56,20 +63,42 @@ class SaefPlugin(BasePlugin):
 
     async def after_model_callback(self, *, callback_context, llm_response):
         try:
-            self._record(llm_response)
+            self._record(callback_context, llm_response)
         except Exception:
             logger.exception("saef: could not estimate a Google ADK model call")
         return None
 
-    def _record(self, llm_response):
+    async def after_run_callback(self, *, invocation_context):
+        self._finish(invocation_context)
+
+    async def on_run_error_callback(self, *, invocation_context, error):
+        self._finish(invocation_context)
+
+    def _finish(self, invocation_context):
+        try:
+            calls = self._calls.pop(invocation_context.invocation_id, {})
+            for _ in range(sum(not counted for _, counted in calls.values())):
+                self._tracker.skip()
+        except Exception:
+            logger.exception("saef: could not close a Google ADK run")
+
+    def _record(self, callback_context, llm_response):
         if llm_response.partial:
             return
         usage = llm_response.usage_metadata
-        if usage is None:
-            return
-        inp = _num(usage.prompt_token_count) + _num(usage.tool_use_prompt_token_count)
-        out = _num(usage.candidates_token_count) + _num(usage.thoughts_token_count)
-        cached = min(_num(usage.cached_content_token_count), inp)
+        inp = out = cached = 0
+        if usage is not None:
+            inp = _num(usage.prompt_token_count) + _num(usage.tool_use_prompt_token_count)
+            out = _num(usage.candidates_token_count) + _num(usage.thoughts_token_count)
+            cached = min(_num(usage.cached_content_token_count), inp)
+        if not llm_response.live_session_id:
+            actions = callback_context.actions
+            calls = self._calls.setdefault(callback_context.invocation_id, {})
+            call = calls.setdefault(id(actions), [actions, False])
+            if call[1]:
+                return
+            if inp + out > 0:
+                call[1] = True
         if inp + out <= 0:
             return
         model = llm_response.model_version

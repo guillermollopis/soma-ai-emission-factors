@@ -2000,7 +2000,7 @@ def test_google_adk_plugin_counts_one_estimate_per_model_call_and_skips_fragment
     assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
 
 
-def test_google_adk_plugin_skips_a_response_without_a_model_version_and_ignores_empty_usage(tmp_path):
+def test_google_adk_plugin_skips_calls_without_a_model_version_or_without_usage(tmp_path):
     pytest.importorskip("google.adk")
     import asyncio
 
@@ -2018,12 +2018,18 @@ def test_google_adk_plugin_skips_a_response_without_a_model_version_and_ignores_
             # A cached count above the prompt count cannot make the uncached input negative.
             _adk_response("e", _adk_usage(prompt=100, cached=400, candidates=10)),
         ):
-            assert await plugin.after_model_callback(callback_context=None, llm_response=response) is None
+            # Each response is its own model call: ADK gives every call its own EventActions.
+            context = NS(actions=object(), invocation_id="run-1")
+            assert await plugin.after_model_callback(callback_context=context, llm_response=response) is None
+        # The two calls that reported no usage are counted as skipped once the run ends, not before.
+        assert plugin.totals()["skipped_calls"] == 1
+        await plugin.after_run_callback(invocation_context=NS(invocation_id="run-1"))
 
     asyncio.run(feed())
     t = plugin.totals()
-    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 1, 400, 900, 310)
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 3, 400, 900, 310)
     assert len(log.read_text().splitlines()) == 2
+    assert plugin._calls == {}
 
 
 def test_google_adk_plugin_error_is_logged_and_never_breaks_the_model_call(tmp_path, caplog):
@@ -2067,3 +2073,130 @@ def test_tracker_survives_pickle_with_its_totals():
     restored = pickle.loads(pickle.dumps(t))
     restored.record("gpt-4o", 100, 10)
     assert (t.totals()["calls"], restored.totals()["calls"]) == (1, 2)
+
+
+def _gemini_client(chunks_per_call):
+    """A real google-genai client whose HTTP transport answers each call with the given SSE chunks, offline."""
+    httpx = pytest.importorskip("httpx")
+    from google import genai
+    from google.genai import types
+
+    sent = []
+
+    def reply(request):
+        chunks = chunks_per_call[len(sent)]
+        sent.append(request)
+        if "streamGenerateContent" in request.url.path:
+            body = "".join("data: " + json.dumps(c) + "\r\n\r\n" for c in chunks)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+        return httpx.Response(200, json=chunks[-1])
+
+    transport = httpx.MockTransport(reply)
+    client = genai.Client(api_key="offline", http_options=types.HttpOptions(
+        client_args={"transport": transport}, async_client_args={"transport": transport}))
+    return client, sent
+
+
+def _gemini_chunk(parts, usage, finish=None):
+    candidate = {"content": {"role": "model", "parts": parts}, "index": 0}
+    if finish:
+        candidate["finishReason"] = finish
+    return {"candidates": [candidate], "modelVersion": "gemini-2.5-flash", "usageMetadata": usage}
+
+
+@pytest.mark.parametrize("progressive", [True, False])
+def test_google_adk_plugin_counts_a_real_gemini_stream_once_per_call(monkeypatch, progressive):
+    # ADK_DISABLE_PROGRESSIVE_SSE_STREAMING makes ADK hand over a merged text response, the function call chunk and a
+    # closing response for one call, each complete and each carrying the call's cumulative usage; counting each one
+    # used to turn 2 HTTP calls into 4.
+    pytest.importorskip("google.adk")
+    import asyncio
+
+    from google.adk.agents.llm_agent import LlmAgent
+    from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.apps.app import App
+    from google.adk.models.google_llm import Gemini
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+    from saef.integrations.google_adk import SaefPlugin
+
+    if not progressive:
+        monkeypatch.setenv("ADK_DISABLE_PROGRESSIVE_SSE_STREAMING", "1")
+    early = {"promptTokenCount": 1200, "cachedContentTokenCount": 800, "candidatesTokenCount": 3}
+    final = {"promptTokenCount": 1200, "cachedContentTokenCount": 800, "candidatesTokenCount": 300,
+             "thoughtsTokenCount": 50}
+    client, sent = _gemini_client([
+        [_gemini_chunk([{"text": "Let me "}], early),
+         _gemini_chunk([{"functionCall": {"name": "double", "args": {"x": 2}}}], final, "STOP")],
+        [_gemini_chunk([{"text": "It is "}], early), _gemini_chunk([{"text": "4"}], final, "STOP")],
+    ])
+
+    def double(x: int) -> int:
+        """Doubles x."""
+        return 2 * x
+
+    plugin = SaefPlugin(region="eu-west-1")
+    agent = LlmAgent(name="assistant", model=Gemini(model="gemini-2.5-flash", client=client), tools=[double])
+    runner = Runner(app=App(name="offline", root_agent=agent, plugins=[plugin]),
+                    session_service=InMemorySessionService())
+
+    async def main():
+        session = await runner.session_service.create_session(app_name="offline", user_id="u1")
+        async for _ in runner.run_async(
+            user_id="u1", session_id=session.id, run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+            new_message=types.Content(role="user", parts=[types.Part.from_text(text="Double 2")]),
+        ):
+            pass
+
+    asyncio.run(main())
+    assert len(sent) == 2
+    t = plugin.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 0, 800, 1600, 700)
+    assert plugin._calls == {}
+
+
+def test_google_adk_plugin_counts_a_split_response_once_and_skips_a_call_without_usage():
+    pytest.importorskip("google.adk")
+    from google.adk.models.llm_response import LlmResponse
+    from saef.integrations.google_adk import SaefPlugin
+
+    plugin = SaefPlugin(region="eu-west-1")
+    turns = [
+        # As ADK's LiteLlm does: the text response carries the usage, the tool call response that follows does not.
+        [_adk_response("Hi", _adk_usage(prompt=1200, cached=800, candidates=300)), _adk_response("there", None)],
+        # A backend that reports no usage: a real call that cannot be estimated.
+        [LlmResponse(content=_adk_response("Bye", None).content, model_version="gemini-2.5-flash")],
+    ]
+    assert _adk_run(_adk_runner(plugin, turns), ["Say hello", "Say bye"]) == ["Hi", "there", "Bye"]
+    t = plugin.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 1, 400, 800, 300)
+
+
+def test_google_adk_plugin_does_not_count_a_call_answered_by_before_model_callback():
+    pytest.importorskip("google.adk")
+    import asyncio
+
+    from google.adk.agents.llm_agent import LlmAgent
+    from google.adk.apps.app import App
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+    from saef.integrations.google_adk import SaefPlugin
+
+    def answer_from_cache(callback_context, llm_request):
+        return _adk_response("cached", _adk_usage(prompt=1200, candidates=300))
+
+    plugin = SaefPlugin(region="eu-west-1")
+    agent = LlmAgent(name="assistant", model="gemini-2.5-flash", before_model_callback=answer_from_cache)
+    runner = Runner(app=App(name="offline", root_agent=agent, plugins=[plugin]),
+                    session_service=InMemorySessionService())
+
+    async def main():
+        session = await runner.session_service.create_session(app_name="offline", user_id="u1")
+        async for _ in runner.run_async(user_id="u1", session_id=session.id,
+                                        new_message=types.Content(role="user", parts=[types.Part.from_text(text="hi")])):
+            pass
+
+    asyncio.run(main())
+    assert (plugin.totals()["calls"], plugin.totals()["skipped_calls"]) == (0, 0)
