@@ -2454,3 +2454,28 @@ def test_strands_hooks_count_every_agent_of_a_real_swarm_and_warn_when_given_to_
     assert str(Swarm([alone], hooks=[on_swarm])("task").status) == "Status.COMPLETED"
     assert on_swarm.totals()["calls"] == 0
     assert "SaefHooks on a Swarm counts nothing" in caplog.text
+
+
+def test_autogen_log_handler_reads_a_real_anthropic_client_response(autogen_handler):
+    pytest.importorskip("autogen_agentchat")
+    pytest.importorskip("autogen_ext.models.anthropic")
+    anthropic = pytest.importorskip("anthropic")
+    httpx = pytest.importorskip("httpx")
+    import asyncio
+
+    from autogen_agentchat.agents import AssistantAgent
+    from autogen_ext.models.anthropic import AnthropicChatCompletionClient
+
+    def reply(request):
+        return httpx.Response(200, json=AUTOGEN_ANTHROPIC)
+
+    client = AnthropicChatCompletionClient(model="claude-sonnet-4-5", api_key="test")
+    try:
+        client._client = anthropic.AsyncAnthropic(api_key="test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+    except TypeError:
+        pytest.skip("this anthropic release does not take an httpx client")
+    assert asyncio.run(AssistantAgent("assistant", model_client=client).run(task="Hi")).messages[-1].content == "Hi"
+    t = autogen_handler.totals()
+    # Anthropic's input_tokens exclude the cache: 100 plus 200 written is uncached input, 800 read is cached.
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 300, 800, 40)
+    assert list(t["by_model"]) == ["claude-sonnet-4-5-20250929"]
