@@ -1861,7 +1861,7 @@ def _strands_after_model_call(usage, model_id="us.anthropic.claude-sonnet-4-5-20
                                exception=exception)
 
 
-def test_strands_hooks_skip_a_model_without_an_id_and_ignore_failed_and_empty_calls(tmp_path):
+def test_strands_hooks_skip_a_model_without_an_id_or_usage_and_ignore_failed_calls(tmp_path):
     pytest.importorskip("strands")
     from saef.integrations.strands import SaefHooks
 
@@ -1873,7 +1873,8 @@ def test_strands_hooks_skip_a_model_without_an_id_and_ignore_failed_and_empty_ca
     hooks.record(_strands_after_model_call({"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}))
     hooks.record(_strands_after_model_call(None, exception=RuntimeError("provider down")))
     t = hooks.totals()
-    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 1, 400, 600, 200)
+    # Skipped: the model without a model_id and the call that reported zero tokens.
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 2, 400, 600, 200)
     assert len([line for line in log.read_text().splitlines()]) == 1
 
 
@@ -2379,3 +2380,77 @@ def test_smolagents_step_callback_counts_a_managed_agent_passed_the_same_callbac
     # The manager's call to the helper, the helper's own call, and the manager's final call: three HTTP calls.
     assert len(sent) == 3
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (3, 1200, 1800, 300)
+
+
+def _strands_scripted_model(model_id, turns):
+    """A Strands model that plays scripted turns: ("text", str), ("tool", name, input), or ("bare", str) without usage."""
+    pytest.importorskip("strands")
+    from strands.models.model import Model
+
+    class Scripted(Model):
+        def __init__(self):
+            self.config = {"model_id": model_id}
+            self._turns = iter(turns)
+
+        def update_config(self, **model_config):
+            self.config.update(model_config)
+
+        def get_config(self):
+            return self.config
+
+        async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+            raise NotImplementedError
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            turn = next(self._turns)
+            yield {"messageStart": {"role": "assistant"}}
+            if turn[0] == "tool":
+                yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "t" + turn[1], "name": turn[1]}}}}
+                yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(turn[2])}}}}
+                yield {"contentBlockStop": {}}
+                yield {"messageStop": {"stopReason": "tool_use"}}
+            else:
+                yield {"contentBlockDelta": {"delta": {"text": turn[1]}}}
+                yield {"contentBlockStop": {}}
+                yield {"messageStop": {"stopReason": "end_turn"}}
+            if turn[0] != "bare":
+                yield {"metadata": {"usage": STRANDS_OPENAI_USAGE, "metrics": {"latencyMs": 1}}}
+
+    return Scripted()
+
+
+def test_strands_hooks_skip_a_real_call_whose_stream_reported_no_usage():
+    # Strands fills in zero usage when a provider's stream ends without a metadata event; that call was made and
+    # used to vanish from the totals instead of being counted as skipped.
+    pytest.importorskip("strands")
+    from strands import Agent
+    from saef.integrations.strands import SaefHooks
+
+    hooks = SaefHooks(region="eu-west-1")
+    agent = Agent(model=_strands_scripted_model("gpt-4o", [("bare", "4"), ("text", "5")]), hooks=[hooks],
+                  callback_handler=None)
+    agent("one")
+    agent("two")
+    t = hooks.totals()
+    assert (t["calls"], t["skipped_calls"], t["input_tokens"], t["cached_input_tokens"]) == (1, 1, 400, 600)
+
+
+def test_strands_hooks_count_every_agent_of_a_real_swarm_and_warn_when_given_to_the_swarm(caplog):
+    pytest.importorskip("strands")
+    from strands import Agent
+    from strands.multiagent import Swarm
+    from saef.integrations.strands import SaefHooks
+
+    hooks = SaefHooks(region="eu-west-1")
+    first = Agent(name="first", hooks=[hooks], callback_handler=None, model=_strands_scripted_model("gpt-4o", [
+        ("tool", "handoff_to_agent", {"agent_name": "second", "message": "your turn"}), ("text", "handed over")]))
+    second = Agent(name="second", hooks=[hooks], callback_handler=None,
+                   model=_strands_scripted_model("gpt-4o", [("text", "done")]))
+    assert str(Swarm([first, second])("task").status) == "Status.COMPLETED"
+    assert (hooks.totals()["calls"], hooks.totals()["skipped_calls"]) == (3, 0)
+
+    on_swarm = SaefHooks(region="eu-west-1")
+    alone = Agent(name="alone", callback_handler=None, model=_strands_scripted_model("gpt-4o", [("text", "done")]))
+    assert str(Swarm([alone], hooks=[on_swarm])("task").status) == "Status.COMPLETED"
+    assert on_swarm.totals()["calls"] == 0
+    assert "SaefHooks on a Swarm counts nothing" in caplog.text

@@ -8,14 +8,15 @@
     agent("...")
     hooks.totals()
 
-agent.add_hook(hooks.record, AfterModelCallEvent) registers it on an agent you already built.
+agent.add_hook(hooks.record, AfterModelCallEvent) registers it on an agent you already built. In a Swarm or a Graph,
+pass it to each Agent: Strands fires model call events on the agents, never on the orchestrator.
 
 Use this or saef.integrations.otel.SaefSpanExporter, not both, or every call is counted twice. The exporter does
 read Strands' chat spans correctly, and skips the invoke_agent span, whose usage is the Agent's accumulated total.
 """
 import logging
 
-from strands.hooks import AfterModelCallEvent
+from strands.hooks import AfterModelCallEvent, MultiAgentInitializedEvent
 
 from ._base import Tracker
 
@@ -57,8 +58,9 @@ class SaefHooks:
     total only when they are not already inside it. Cache reads get the cache credit, cache writes count as ordinary
     uncached input, and reasoning is inside outputTokens. The model is the model's own model_id.
 
-    A call that failed, a cancelled call and a call without token usage are not counted, and a call whose model has
-    no model_id, such as a SageMaker endpoint, is counted in totals()["skipped_calls"]. Agent.structured_output(),
+    A call that failed and a call a BeforeModelCallEvent hook cancelled are not counted. A call that reported no
+    token usage, and a call whose model has no model_id, such as a SageMaker endpoint, are counted in
+    totals()["skipped_calls"]. Registered on a Swarm or a Graph it counts nothing and logs a warning saying so. Agent.structured_output(),
     conversation compression and Model.summarize() do not fire the event, so their calls are not counted at all; and
     with a ModelRouter, agent.model names the first candidate rather than the model that ran."""
 
@@ -73,6 +75,11 @@ class SaefHooks:
 
     def register_hooks(self, registry, **kwargs):
         registry.add_callback(AfterModelCallEvent, self.record)
+        registry.add_callback(MultiAgentInitializedEvent, self._on_orchestrator)
+
+    def _on_orchestrator(self, event):
+        logger.warning("saef: SaefHooks on a %s counts nothing, because Strands fires model call events on each "
+                       "Agent; pass it in hooks=[...] of every Agent instead", type(event.source).__name__)
 
     # Strands awaits the hooks inside the model call's own try, so an error here would look like a model error.
     def record(self, event: AfterModelCallEvent) -> None:
@@ -89,10 +96,8 @@ class SaefHooks:
             return
         inp, out = total_prompt_tokens(usage), _num(usage.get("outputTokens"))
         cached = min(_num(usage.get("cacheReadInputTokens")), inp)
-        if inp + out <= 0:
-            return
         model = _model_id(getattr(event.agent, "model", None))
-        if model is None:
+        if inp + out <= 0 or model is None:
             self._tracker.skip()
             return
         self._tracker.record(model, inp - cached, out, cached)
