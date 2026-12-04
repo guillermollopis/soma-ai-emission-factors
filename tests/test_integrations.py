@@ -1446,3 +1446,163 @@ def test_crewai_listener_ignores_tool_and_stream_events_and_counts_concurrent_ca
     t = listener.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (200, 12000, 8000, 2000)
     assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o": 100, "claude-sonnet-4-5": 100}
+
+
+def _smolagents_bodies(*usages, model="gpt-4o-2024-08-06"):
+    bodies = []
+    for i, (name, args, usage) in enumerate(usages):
+        bodies.append({
+            "id": f"chatcmpl_{i}", "object": "chat.completion", "created": 0, "model": model,
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": None,
+                "tool_calls": [{"id": f"call_{i}", "type": "function",
+                                "function": {"name": name, "arguments": json.dumps(args)}}]}}],
+            "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1], "total_tokens": usage[0] + usage[1],
+                      "prompt_tokens_details": {"cached_tokens": usage[2]}},
+        })
+    return bodies
+
+
+def test_smolagents_step_callback_counts_each_model_call_with_the_raw_cache_split():
+    pytest.importorskip("smolagents")
+    httpx = pytest.importorskip("httpx")
+    from openai import OpenAI
+    from smolagents import OpenAIModel, ToolCallingAgent, tool
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    bodies = _smolagents_bodies(("double", {"x": 2}, (1200, 300, 800)), ("final_answer", {"answer": "4"}, (1000, 200, 600)))
+    sent = []
+
+    def reply(request):
+        sent.append(request)
+        return httpx.Response(200, json=bodies[len(sent) - 1])
+
+    @tool
+    def double(x: int) -> int:
+        """Doubles a number.
+
+        Args:
+            x: the number to double
+        """
+        return 2 * x
+
+    callback = SaefStepCallback(region="eu-west-1")
+    client = OpenAI(api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(reply)))
+    agent = ToolCallingAgent(tools=[double], model=OpenAIModel("gpt-4o", client=client),
+                             step_callbacks={MemoryStep: callback}, verbosity_level=-1)
+    assert agent.run("Double 2") == "4"
+    t = callback.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
+    # The served model id from the raw response, not the configured "gpt-4o", and the cache credit smolagents drops.
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o-2024-08-06": 2}
+    first = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    second = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
+
+
+def _smolagents_offline_model(model_id, replies):
+    from smolagents import Model
+
+    class Offline(Model):
+        """A model with no raw provider response, as a local or streamed model has."""
+
+        def generate(self, messages, stop_sequences=None, response_format=None, tools_to_call_from=None, **kwargs):
+            return next(replies)
+
+    return Offline(model_id=model_id)
+
+
+def _smolagents_message(content, tool_name=None, usage=(0, 0)):
+    from smolagents.models import ChatMessage, ChatMessageToolCall, ChatMessageToolCallFunction, MessageRole
+    from smolagents.monitoring import TokenUsage
+
+    calls = None
+    if tool_name:
+        calls = [ChatMessageToolCall(id="call_1", type="function",
+                                     function=ChatMessageToolCallFunction(name=tool_name, arguments={"answer": "blue"}))]
+    return ChatMessage(role=MessageRole.ASSISTANT, content=content, tool_calls=calls,
+                       token_usage=TokenUsage(input_tokens=usage[0], output_tokens=usage[1]))
+
+
+def test_smolagents_step_callback_counts_the_planning_call_and_falls_back_to_token_usage():
+    pytest.importorskip("smolagents")
+    from smolagents import ToolCallingAgent
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    replies = iter([_smolagents_message("Plan: answer it", usage=(500, 40)),
+                    _smolagents_message(None, "final_answer", usage=(1000, 200))])
+    callback = SaefStepCallback(region="eu-west-1")
+    model = _smolagents_offline_model("meta-llama/Llama-3.1-70B-Instruct", replies)
+    agent = ToolCallingAgent(tools=[], model=model, step_callbacks={MemoryStep: callback},
+                             planning_interval=1, verbosity_level=-1)
+    assert agent.run("Sky colour?") == "blue"
+    t = callback.totals()
+    # One planning call and one action call, the model name from the agent's model, and no cache credit.
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 1500, 0, 240)
+    assert {k: v["calls"] for k, v in t["by_model"].items()} == {"meta-llama/Llama-3.1-70B-Instruct": 2}
+    plan = direct(model="meta-llama/Llama-3.1-70B-Instruct", region="eu-west-1", input_tokens=500, output_tokens=40)
+    act = direct(model="meta-llama/Llama-3.1-70B-Instruct", region="eu-west-1", input_tokens=1000, output_tokens=200)
+    assert t["kg_co2e"] == pytest.approx(plan.kg_co2e + act.kg_co2e)
+    callback.reset()
+    assert callback.totals()["calls"] == 0
+
+
+def _smolagents_action_step(usage=None, raw=None, step_number=1):
+    from smolagents.memory import ActionStep
+    from smolagents.models import ChatMessage, MessageRole
+    from smolagents.monitoring import Timing, TokenUsage
+
+    message = None if raw is None else ChatMessage(role=MessageRole.ASSISTANT, content="x", raw=raw)
+    return ActionStep(step_number=step_number, timing=Timing(start_time=0.0, end_time=1.0),
+                      model_output_message=message,
+                      token_usage=None if usage is None else TokenUsage(input_tokens=usage[0], output_tokens=usage[1]))
+
+
+BEDROCK_CONVERSE = {
+    "stopReason": "end_turn",
+    "output": {"message": {"role": "assistant", "content": [{"text": "Hi"}]}},
+    "usage": {"inputTokens": 100, "outputTokens": 40, "totalTokens": 1140,
+              "cacheReadInputTokens": 800, "cacheWriteInputTokens": 200},
+}
+
+
+def test_smolagents_step_callback_reads_a_bedrock_raw_response_and_skips_steps_without_a_model(tmp_path):
+    pytest.importorskip("smolagents")
+    from smolagents.memory import FinalAnswerStep, TaskStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    log = tmp_path / "saef.jsonl"
+    callback = SaefStepCallback(region="eu-west-1", log_path=str(log))
+    agent = NS(model=NS(model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0"))
+    # A Bedrock Converse response has no model and its inputTokens exclude both cache counts.
+    callback(_smolagents_action_step(usage=(1100, 40), raw=BEDROCK_CONVERSE), agent=agent)
+    callback(_smolagents_action_step(usage=None, raw=None, step_number=2), agent=agent)
+    callback(_smolagents_action_step(usage=(0, 0), raw=None, step_number=3), agent=agent)
+    callback(TaskStep(task="hello"), agent=agent)
+    callback(FinalAnswerStep(output="done"), agent=agent)
+    callback(_smolagents_action_step(usage=(10, 5), raw=None, step_number=4), agent=NS(model=NS(model_id=None)))
+    t = callback.totals()
+    assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 300, 800, 40)
+    assert t["skipped_calls"] == 1
+    d = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+               input_tokens=300, cached_input_tokens=800, output_tokens=40)
+    assert t["kg_co2e"] == d.kg_co2e
+    lines = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(lines) == 1 and lines[0]["step_number"] == 1
+
+
+def test_smolagents_step_callback_error_is_logged_and_never_breaks_the_run(tmp_path, caplog):
+    pytest.importorskip("smolagents")
+    from smolagents import ToolCallingAgent
+    from smolagents.memory import MemoryStep
+    from saef.integrations.smolagents import SaefStepCallback
+
+    replies = iter([_smolagents_message(None, "final_answer", usage=(100, 20))])
+    callback = SaefStepCallback(log_path=str(tmp_path))
+    agent = ToolCallingAgent(tools=[], model=_smolagents_offline_model("openai/gpt-4o", replies),
+                             step_callbacks={MemoryStep: callback}, verbosity_level=-1)
+    assert agent.run("Sky colour?") == "blue"
+    assert "saef: could not estimate smolagents step" in caplog.text
+    assert callback.totals()["calls"] == 1

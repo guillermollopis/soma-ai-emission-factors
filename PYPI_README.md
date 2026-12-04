@@ -202,7 +202,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 2.894e-05 kg CO2e, 4.433e-05 high case
 ```
 
-Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy and CrewAI. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
+Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI and smolagents. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
 
 Pydantic AI, installed with `pip install "saef[pydantic-ai]"`. Pydantic AI already writes one OpenTelemetry span per model request with the GenAI token attributes, so it needs no module of its own: wrap your span exporter in `SaefSpanExporter` (see OpenTelemetry below) and pass its tracer provider to `Agent.instrument_all`, or to the `Instrumentation` capability of one agent. This example uses Pydantic AI's `FunctionModel` so it runs offline.
 
@@ -365,6 +365,49 @@ Hi there
 ```
 
 What is read: the event's `model` and `usage`, normalized with `UsageMetrics.from_provider_dict` (`crewai/types/usage_metrics.py`), the function CrewAI uses for its own token totals. It puts cache reads and cache writes inside `prompt_tokens` on every provider, adding them back for Anthropic and Bedrock, which report them beside the input count. `completion_tokens` includes reasoning, Gemini thinking included. `cached_prompt_tokens` (cache reads) get the cache credit. CrewAI's own OpenTelemetry span handler reads only `prompt_tokens` or `input_tokens` (`crewai/telemetry/tracing/handlers.py`), so its spans for Gemini and Bedrock calls carry no input count, which is why saef reads the event instead. When CrewAI runs a tool itself inside `LLM.call`, which it does when it is given `available_functions` (agent reasoning does this), it emits that call's completed event without usage, so that call is not counted, although CrewAI's own `usage_metrics` count it. Tool-call events without usage and streaming chunk events are not counted. If CrewAI sends a model through LiteLLM and you also register the LiteLLM callback above, use only one of the two.
+
+smolagents (Hugging Face), installed with `pip install "saef[smolagents]"`. `SaefStepCallback` is a step callback. smolagents stores one model call's usage on each action step and each planning step, and a run's own totals are the sum over those steps, so one record per step is one record per model call. Register it under `MemoryStep` and it covers both kinds of step, because smolagents walks the step class's MRO when it looks callbacks up. A managed agent is a separate agent with its own `step_callbacks`, so pass the same callback to each agent you want counted. An error while estimating is logged and never ends the run. This example answers through a mock HTTP transport, so it runs offline.
+
+```python
+import json
+
+import httpx
+from openai import OpenAI
+from saef.integrations.smolagents import SaefStepCallback
+from smolagents import OpenAIModel, ToolCallingAgent
+from smolagents.memory import MemoryStep
+
+callback = SaefStepCallback(region="eu-west-1")
+
+
+def api(request):  # stands in for the OpenAI API so the example runs offline
+    return httpx.Response(200, json={
+        "id": "chatcmpl_1", "object": "chat.completion", "created": 0, "model": "gpt-4o-2024-08-06",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": {
+            "role": "assistant", "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function",
+                            "function": {"name": "final_answer", "arguments": json.dumps({"answer": "Hi there"})}}]}}],
+        "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500,
+                  "prompt_tokens_details": {"cached_tokens": 800}},
+    })
+
+
+client = OpenAI(api_key="sk-offline", http_client=httpx.Client(transport=httpx.MockTransport(api)))
+agent = ToolCallingAgent(tools=[], model=OpenAIModel("gpt-4o", client=client),
+                         step_callbacks={MemoryStep: callback}, verbosity_level=-1)
+print(agent.run("Say hello"))
+t = callback.totals()
+print(t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"])
+print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
+```
+
+```text
+Hi there
+1 400 800 300
+2.894e-05 kg CO2e, 4.433e-05 high case
+```
+
+What is read: the provider's own response first, then smolagents' token counts. smolagents' `TokenUsage` holds only `input_tokens` and `output_tokens`, with no cache count (`smolagents/monitoring.py`), and each model keeps the provider's semantics: `OpenAIModel`, `LiteLLMModel` and `InferenceClientModel` put `usage.prompt_tokens` there, which includes cache reads, while `AmazonBedrockModel` puts `usage["inputTokens"]` there, which excludes both cache reads and cache writes (`smolagents/models.py`). Taken on its own that count would over-charge the first and under-charge the second, so a step whose `model_output_message` carries the raw provider response, which is every API model that is not streamed, is read with the same reader saef uses for a bare API response: cache reads get the cache credit, Bedrock cache writes are added back to the input, and the model is the served model id, for example `gpt-4o-2024-08-06`. The step's `TokenUsage` is the fallback for local models (`TransformersModel`, `VLLMModel`, `MLXModel`) and for streamed calls, where smolagents builds the message itself and keeps no raw response; those get no cache credit, and the model name is the agent's `model_id`. A step with no usage, which includes task steps, final answer steps and a step whose model call failed, is not counted. A step with usage and no model name anywhere is counted in `totals()["skipped_calls"]`. If you run smolagents through `LiteLLMModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
 
 Observability tools: OpenTelemetry (OpenLIT, OpenLLMetry), Langfuse and Helicone. These put CO2e, energy and water next to the token and cost fields your observability tool already shows. Every per-call record from the integrations now also has `energy_kwh` (facility electricity, including cooling and overhead) and `totals()` sums it. The numbers are estimates from published benchmarks and grid data, never measurements, and each one is labelled as such.
 
