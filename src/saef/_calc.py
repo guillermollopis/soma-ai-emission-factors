@@ -232,8 +232,43 @@ def resolve_region(provider=None, region=None):
     raise SaefError(msg)
 
 
-def effective_tokens(output=0.0, uncached_input=0.0, cached_input=0.0):
-    return (output + const("W_in") * uncached_input + const("W_cache") * cached_input) / const("D")
+USE_CASES = {"chat": "short_chat", "short_chat": "short_chat",
+             "document": "document_heavy", "document_heavy": "document_heavy",
+             "inline": "coding_inline_completion", "inline_completion": "coding_inline_completion",
+             "coding_inline_completion": "coding_inline_completion",
+             "agentic": "coding_agentic", "coding_agentic": "coding_agentic"}
+
+
+def cache_ratio(output_tokens_per_request):
+    """W_cache / W_in = max(r_floor, O / (K + O)) for a request with O output tokens."""
+    o = float(output_tokens_per_request)
+    return max(const("cache_ratio_floor"), o / (const("cache_k") + o))
+
+
+def cache_weight(use_case=None, output_tokens_per_request=None, requests=None, output_tokens=0.0, p=None):
+    """(W_cache, how): O from output_tokens / requests, else output_tokens_per_request, else the use_case row of
+    cache_weight_by_workload.csv, else the agentic default row."""
+    if requests:
+        o = float(output_tokens) / float(requests)
+        return const("W_in") * cache_ratio(o), f"O = {o:,.0f} output tokens per request (output tokens / requests)"
+    if output_tokens_per_request is not None:
+        o = float(output_tokens_per_request)
+        return const("W_in") * cache_ratio(o), f"O = {o:,.0f} output tokens per request (given)"
+    key = USE_CASES.get(str(use_case).lower()) if use_case else None
+    if use_case and key is None:
+        raise SaefError(f"Unknown use_case {use_case!r}; use one of {sorted(USE_CASES)}")
+    row = {r["use_case"]: r for r in read("cache_weight_by_workload.csv")}[key or "unclassified_default"]
+    if p is not None:
+        prov(p, "output tokens per request O for the cached-input weight", row, "output_tokens_per_request")
+    how = (f"workload {key}: O = {row['output_tokens_per_request']}" if key else
+           f"workload not stated: the agentic default, O = {row['output_tokens_per_request']}")
+    return const("W_in") * cache_ratio(row["output_tokens_per_request"]), how
+
+
+def effective_tokens(output=0.0, uncached_input=0.0, cached_input=0.0, w_cache=None):
+    if w_cache is None:
+        w_cache = cache_weight()[0]
+    return (output + const("W_in") * uncached_input + w_cache * cached_input) / const("D")
 
 
 def effective_from_billed(billed):
@@ -287,7 +322,8 @@ def _model_terms(model_id, reg, p):
 
 
 def emissions(model=None, model_class=None, provider=None, region=None, billed_tokens=None,
-              output_tokens=0.0, input_tokens=0.0, cached_input_tokens=0.0):
+              output_tokens=0.0, input_tokens=0.0, cached_input_tokens=0.0, use_case=None,
+              output_tokens_per_request=None, requests=None):
     warnings, p = [], []
     if (model is None) == (model_class is None):
         raise SaefError("Pass exactly one of model or model_class")
@@ -319,10 +355,16 @@ def emissions(model=None, model_class=None, provider=None, region=None, billed_t
         )
     else:
         billed = float(input_tokens) + float(cached_input_tokens) + float(output_tokens)
-        t_eff = effective_tokens(float(output_tokens), float(input_tokens), float(cached_input_tokens))
-        if not cached_input_tokens:
+        wc, how = cache_weight(use_case, output_tokens_per_request, requests, output_tokens, p if cached_input_tokens else None)
+        t_eff = effective_tokens(float(output_tokens), float(input_tokens), float(cached_input_tokens), w_cache=wc)
+        if cached_input_tokens:
+            warnings.append(
+                f"cached input weighted at W_cache = {wc:.4f} = W_in x r(O), {how}; derived from the physics of a cache read, "
+                "pending measurement (paper 2 extension H3). The provider price ratio 0.10 is the lower bound"
+            )
+        else:
             warnings.append("no cached-token count given, so no cache credit was taken")
-    for k in ("W_in", "W_cache", "D", "default_input_share"):
+    for k in ("W_in", "W_cache", "cache_k", "cache_ratio_floor", "D", "default_input_share"):
         prov(p, f"token basis {k}", constants()[k], "central")
 
     f = _model_terms(own, reg, p) if own else None

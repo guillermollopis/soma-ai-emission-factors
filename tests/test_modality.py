@@ -41,21 +41,21 @@ def test_generator_reproduces_the_committed_tables(tmp_path):
 
 # Server-level release 1 values (energy_per_unit.csv), which the GPU-level rows must give back through H x I.
 R1_SERVER = [
-    ("embedding_text", "E-small", "1k_input_tokens", 0.000477, 7.52e-05, 0.0434),
-    ("embedding_text", "E-large", "1k_input_tokens", 0.0134, 0.00157, 0.376),
-    ("embedding_image", "E-small", "image", 0.000123, 1.93e-05, 0.00192),
-    ("embedding_image", "E-large", "image", 0.0134, 0.000402, 0.376),
-    ("rerank", "R-small", "1k_input_tokens", 0.000798, 0.000126, 0.00965),
-    ("rerank", "R-small", "search_unit", 0.0239, 0.000629, 0.483),
-    ("rerank", "R-large", "1k_input_tokens", 0.0134, 0.00157, 0.376),
-    ("moderation", "M-B", "1k_input_tokens", 0.044, 0.0134, 0.0544),
-    ("moderation", "M-A", "1k_input_tokens", 0.0134, 0.00803, 0.0198),
-    ("moderation", "M-B", "call", 0.022, 0.000282, 0.136),
+    ("embedding_text", "E-small", "1k_input_tokens", 0.000459, 7.52e-05, 0.04336),
+    ("embedding_text", "E-large", "1k_input_tokens", 0.01292, 0.00157, 0.3759),
+    ("embedding_image", "E-small", "image", 0.000118, 1.93e-05, 0.00192),
+    ("embedding_image", "E-large", "image", 0.01292, 0.000402, 0.3759),
+    ("rerank", "R-small", "1k_input_tokens", 0.000767, 0.000126, 0.00965),
+    ("rerank", "R-small", "search_unit", 0.02302, 0.000629, 0.4826),
+    ("rerank", "R-large", "1k_input_tokens", 0.01292, 0.00157, 0.3759),
+    ("moderation", "M-B", "1k_input_tokens", 0.04128, 0.01292, 0.0508),
+    ("moderation", "M-A", "1k_input_tokens", 0.01292, 0.00738, 0.01875),
+    ("moderation", "M-B", "call", 0.02064, 0.000271, 0.127),
     ("image_generation_diffusion", "D-small", "image", 0.446, 0.191, 0.725),
     ("image_generation_diffusion", "D-large", "image", 2.68, 2.03, 3.64),
     ("speech_to_text", "STT-ENC", "audio_minute", 0.0497, 0.00862, 0.286),
-    ("speech_to_text", "STT-LLM-A", "audio_minute", 0.0224, 0.0102, 0.0448),
-    ("speech_to_text", "STT-LLM-B", "audio_minute", 0.0733, 0.0344, 0.123),
+    ("speech_to_text", "STT-LLM-A", "audio_minute", 0.02153, 0.00935, 0.04251),
+    ("speech_to_text", "STT-LLM-B", "audio_minute", 0.06879, 0.03228, 0.1152),
 ]
 
 
@@ -73,7 +73,7 @@ def test_chain_is_the_text_chain():
         gpu, srv, fac = (float(r[f"{k}_wh_central"]) for k in ("gpu", "server", "facility"))
         assert srv == pytest.approx(gpu * float(text["h_host_uplift"]) * float(text["i_idle_uplift"]), rel=1e-5)
         assert fac == pytest.approx(srv * float(text["pue"]), rel=1e-5)
-        per_kwh = float(a["class_a_embodied_kg_per_m_effective_tokens"]) / 0.0599777
+        per_kwh = float(a["class_a_embodied_kg_per_m_effective_tokens"]) / 0.0576667
         assert float(r["embodied_g_co2e_central"]) == pytest.approx(srv * per_kwh, rel=1e-4)
         assert float(r["construction_g_co2e_central"]) == pytest.approx(srv * 0.00766, rel=1e-4)
         assert float(r["facility_wh_high_case"]) == pytest.approx(gpu * 1.88 * 1.2 * 1.45, rel=1e-5)
@@ -227,15 +227,15 @@ def test_model_types(model, mt, cls):
 
 
 R2_GPU = [
-    ("tts", "TTS-B", "audio_minute", 0.03768, 0.02056, 0.206),
-    ("tts", "TTS-B", "1k_characters", 0.04186, 0.01958, 0.2747),
-    ("realtime_turn_based", "RT-A", "1k_audio_output_tokens", 0.02987, 0.01622, 0.05996),
-    ("realtime_turn_based", "RT-B", "user_audio_minute", 0.016, 0.003289, 0.02639),
-    ("realtime_turn_based", "RT-B", "assistant_audio_minute", 0.1347, 0.07646, 0.2194),
-    ("realtime_turn_based", "RT-B", "context_minute", 0.1127, 0.005572, 1.634),
-    ("realtime_turn_based", "RT-B", "conversation_minute", 0.1797, 0.03332, 1.768),
-    ("realtime_turn_based", "RT-C", "conversation_minute", 0.6692, 0.06676, 8.245),
-    ("realtime_full_duplex", "FD-A", "active_session_minute", 0.04236, 0.01338, 0.09594),
+    ("tts", "TTS-B", "audio_minute", 0.03622, 0.01891, 0.1932),
+    ("tts", "TTS-B", "1k_characters", 0.04024, 0.01801, 0.2577),
+    ("realtime_turn_based", "RT-A", "1k_audio_output_tokens", 0.02871, 0.01492, 0.05683),
+    ("realtime_turn_based", "RT-B", "user_audio_minute", 0.01501, 0.00309, 0.02463),
+    ("realtime_turn_based", "RT-B", "assistant_audio_minute", 0.1263, 0.07182, 0.2048),
+    ("realtime_turn_based", "RT-B", "context_minute", 0.1230, 0.003556, 1.626),
+    ("realtime_turn_based", "RT-B", "conversation_minute", 0.1858, 0.02962, 1.751),
+    ("realtime_turn_based", "RT-C", "conversation_minute", 0.6962, 0.05927, 8.266),
+    ("realtime_full_duplex", "FD-A", "active_session_minute", 0.04072, 0.01231, 0.09093),
     ("video_generation", "V-A", "video_second_720p", 11.93, 2.426, 38.97),
     ("video_generation", "V-B", "video_second_720p", 41.68, 10.94, 170.5),
     ("video_generation", "V-B", "video_second_1080p", 93.79, 13.13, 733.3),
@@ -344,7 +344,7 @@ def test_gpt_image_high_bound_reaches_class_c():
 
 def test_image_output_token_is_one_output_token_of_the_text_class():
     parity = float(FACTORS["image_generation_token_billed", "IMG-TOK-B", "1k_image_output_tokens_parity"]["gpu_wh_central"])
-    assert parity == pytest.approx(0.119037 / 1.339, rel=1e-4)
+    assert parity == pytest.approx(0.111654 / 1.339, rel=1e-4)
 
 
 def test_image_count_floors_aggregated_tokens():

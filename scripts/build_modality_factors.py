@@ -25,11 +25,20 @@ MODEL = read("model_factors.csv")[0]
 H, I, PUE = (float(LIFE["A", "eu-west-1"][k]) for k in ("h_host_uplift", "i_idle_uplift", "pue"))
 H_HI, I_HI, PUE_HI = (float(MODEL[k]) for k in ("h_host_uplift_high_case", "i_idle_uplift_high_case", "pue_high_case"))
 W_IN, W_CACHE, D = (float(TOK[k]["central"]) for k in ("W_in", "W_cache", "D"))
+CACHE_K, CACHE_FLOOR = (float(TOK[k]["central"]) for k in ("cache_k", "cache_ratio_floor"))
 
-# Six-significant-figure class values of the v3.3.0 deposit file term_constants.csv (H100).
-CLASS_GPU = {"A": 0.0363501, "B": 0.119037, "C": 0.443268}
-A_SERVER, A_SERVER_HI = 0.0599777, 0.0820058
-A_EMB, A_CON, A_EMB_HI, A_CON_HI = 0.000887014, 0.000459429, 0.00110877, 0.000628165
+
+def cache_ratio(o):
+    """W_cache / W_in for a request with o output tokens (token_basis_constants.csv cache_k and cache_ratio_floor)."""
+    return max(CACHE_FLOOR, o / (CACHE_K + o))
+
+
+# Class values of term_constants.csv (H100), six significant figures. Up to v3.7.0 these were the frozen v3.3.0 values; from v3.8.0 they follow the release.
+TERM = {r["model_class"]: r for r in read("term_constants.csv")}
+CLASS_GPU = {c: float(TERM[c]["gpu_wh_per_1k_effective_tokens"]) for c in "ABC"}
+A_SERVER, A_SERVER_HI = (float(TERM["A"][k]) for k in ("server_wh_per_1k_effective_tokens", "server_wh_high_case_per_1k_effective_tokens"))
+A_EMB, A_CON, A_EMB_HI, A_CON_HI = (float(TERM["A"][k]) for k in ("embodied_kg_co2e_per_m_tokens", "construction_kg_co2e_per_m_tokens",
+                                                                  "embodied_high_case_kg_co2e_per_m_tokens", "construction_high_case_kg_co2e_per_m_tokens"))
 # kg per million effective tokens / kWh per million effective tokens (Wh per 1k is kWh per million)
 EMB_PER_KWH, CON_PER_KWH = A_EMB / A_SERVER, A_CON / A_SERVER
 EMB_HI_PER_KWH, CON_HI_PER_KWH = A_EMB_HI / A_SERVER_HI, A_CON_HI / A_SERVER_HI
@@ -171,7 +180,8 @@ def realtime(s_u, s_a, n, p0, length, hit, codec, w_in):
     inp = 600 * w_in / D
     out = (1200 + 195 + 1200 * codec) / D
     context = p0 + (s_u * 600 + s_a * (1200 + 195)) * length / 2
-    ctx = n * context * (hit * W_CACHE + (1 - hit) * w_in) / D
+    o_resp = s_a * (1200 + 195) / n   # output tokens per response, for the cached weight W_in x r(O)
+    ctx = n * context * (hit * w_in * cache_ratio(o_resp) + (1 - hit) * w_in) / D
     return inp, out, ctx, s_u * inp + s_a * out + ctx
 
 

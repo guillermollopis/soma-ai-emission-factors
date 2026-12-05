@@ -2,12 +2,12 @@
 # Re-runs the public checks on the SAEF deposit and prints a results table.
 # Usage: bash scripts/verify_deposit.sh                  (downloads the Zenodo deposit)
 #        bash scripts/verify_deposit.sh --deposit DIR    (uses a local copy of the deposit)
-# Env:   SAEF_ZENODO_RECORD (default 24785467 = SAEF v3.7.0), PYTHON (default python3)
+# Env:   SAEF_ZENODO_RECORD (default 24873588 = SAEF v3.8.0), PYTHON (default python3)
 # Needs: python3 (3.9+) with pytest, sha256sum. Network only for the download.
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="${PYTHON:-python3}"
-RECORD="${SAEF_ZENODO_RECORD:-24785467}"
+RECORD="${SAEF_ZENODO_RECORD:-24873588}"
 SRC=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -106,7 +106,7 @@ runrow() {
   addrow "$id" "$claim" "$res" "$count"
 }
 
-runrow A1 "The generator's own sanity checks pass (known values, idle/utilisation identity, 408 back-compat cells, water inputs for 17 regions)" "$SCRATCH" '^checks passed: .*proxies ([0-9]+) cells.*$' "$PY" recompute_v3_lifecycle.py
+runrow A1 "The generator's own sanity checks pass (known values, idle/utilisation identity, 408 back-compat cells, water inputs for 18 regions)" "$SCRATCH" '^checks passed: .*proxies ([0-9]+) cells.*$' "$PY" recompute_v3_lifecycle.py
 runrow A2 "Every detailed and lookup table is consistent with the factor file" "$SCRATCH" '^.*checks passed: ([0-9]+).*$' "$PY" build_detailed.py
 runrow A3 "The modality factors can be rebuilt from their declared sources" "$SCRATCH" '^modality_factors.csv: ([0-9]+) rows.*$' "$PY" build_modality_factors.py
 

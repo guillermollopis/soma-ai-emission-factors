@@ -40,16 +40,17 @@ for q in ("gpu_wh", "server_wh", "facility_wh", "embodied_g_co2e", "construction
     modality_cols += [f"{q}_{k}" for k in ("central", "low", "high")]
 modality_cols += ["facility_wh_high_case", "embodied_g_co2e_high_case", "construction_g_co2e_high_case"]
 
-version = "3.7.0"
+version = "3.8.0"
 init = (src / "_core.py").read_text(encoding="utf-8")
 assert f'DATASET_VERSION = "{version}"' in init
 
 out = {
     "datasetVersion": version,
     "datasetDoi": "10.5281/zenodo.20443585",
-    "datasetVersionDoi": "10.5281/zenodo.24785467",
+    "datasetVersionDoi": "10.5281/zenodo.24873588",
     "paperDoi": "10.1016/j.spc.2026.11.003",
     "constants": pick(rows("token_basis_constants.csv"), ["constant", "central"]),
+    "cacheWeights": pick(rows("cache_weight_by_workload.csv"), ["use_case", "output_tokens_per_request"]),
     "modelClassMapping": pick(
         rows("model_class_mapping.csv"),
         ["pattern", "provider", "model_class", "basis", "size_or_tier_note", "own_factor_model_id", "notes", "model_type", "match_rule"],

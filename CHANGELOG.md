@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.14.0 (dataset SAEF v3.8.0, 2026-12-05, DOI 10.5281/zenodo.24873588)
+
+- Method release. The cached-input weight depends on the workload: W_cache = W_in x r(O), r(O) = max(0.10, O / (512 + O)), with O the output tokens per request. `estimate` takes `use_case` (`chat`, `document`, `inline`, `agentic`), `requests` (O = output tokens / requests) or `output_tokens_per_request`. With none of them the agentic weight applies (O = 400, W_cache 0.1316, up from the flat 0.05 of earlier versions). It is derived from the physics of a cache read, pending a direct test (paper 2 extension H3). The cached-input warning now states the weight and how O was chosen. New file `cache_weight_by_workload.csv`; `token_basis_constants.csv` gains `cache_k` and `cache_ratio_floor`.
+- Behaviour change: every class factor and every non-text value moves with the v3.8.0 class values (class factors by up to 6.2%, mostly down). Estimates with cached input rise, by up to 69% per agentic request. The README examples are refreshed.
+- `model_class_mapping.csv` grows from 299 to 680 rows. `grid_intensity_all.csv` gains `CAN-AB` (Alberta, used by AWS ca-west-1) and a `data_gap_flag` column; the Central African Republic takes 0.0313 kg/kWh, flagged. `eu-south-2` (AWS Spain) is the 18th region with water factors.
+- Factor files carry operating-regime, idle, boundary and service-tier label columns (`model_factors.csv`, `factors_v3_lifecycle.csv`, `reserved_capacity_factors.csv`). The package reads them as data only.
+- `scripts/build_modality_factors.py` is the v3.8.0 generator and reads the class constants from `term_constants.csv` (added at the repository root) instead of the frozen v3.3.0 values. The parity fixture is regenerated from the v3.8.0 reference calculator.
+- `saef.DATASET_VERSION` and `factorVersion` read 3.8.0.
+
 ## 3.13.0 (dataset SAEF v3.7.0, 2026-12-03, DOI 10.5281/zenodo.24785467)
 
 - Mapping-only dataset release. `model_class_mapping.csv` grows from 288 to 299 rows. No factor, constant, grid row, cloud region or modality value changes, so every estimate for an identifier that already matched a row is identical to 3.12.0.
