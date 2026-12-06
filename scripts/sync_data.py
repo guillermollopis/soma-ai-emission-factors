@@ -7,6 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEST = ROOT / "src" / "saef" / "data"
 FILES = [
     "token_basis_constants.csv",
+    "cache_weight_by_workload.csv",
     "model_factors.csv",
     "model_class_mapping.csv",
     "region_grid_crosswalk.csv",

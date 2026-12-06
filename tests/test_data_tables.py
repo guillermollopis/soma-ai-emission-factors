@@ -63,7 +63,7 @@ def test_reserved_has_one_row_per_class():
 
 @pytest.mark.parametrize("row", RESERVED, ids=lambda r: r["model_class"])
 def test_reserved_factors_positive_and_internally_consistent(row):
-    num = {k: float(v) for k, v in row.items() if k not in {"model_class", "gpu", "class_members", "units", "basis", "source"} and v != ""}
+    num = {k: float(v) for k, v in row.items() if k not in {"model_class", "gpu", "class_members", "units", "basis", "source", "operating_regime", "idle_included", "boundary", "service_tier"} and v != ""}
     for k, v in num.items():
         assert v > 0, k
     assert num["server_kwh_per_gpu_hour"] == pytest.approx(num["avg_gpu_power_w_per_gpu"] * num["h_host_uplift"] / 1000, abs=2e-4)
