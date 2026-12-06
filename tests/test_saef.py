@@ -34,7 +34,7 @@ def test_factor_matches_csv(cls, region_id):
     t = f["terms"]
     assert t["electricity"] + t["embodied"] + t["construction"] == pytest.approx(f["kg_co2e_per_1m_effective_tokens"], rel=1e-4)
     assert t["training_per_1m_billed_tokens"] == float(r[f"class_{c}_training_kg_per_m_billed_tokens"])
-    assert f["version"] == saef.DATASET_VERSION == "3.7.0"
+    assert f["version"] == saef.DATASET_VERSION == "3.8.0"
 
 
 def test_estimate_matches_hand_calculation():
@@ -109,7 +109,7 @@ def test_bad_inputs():
 def test_coverage_counts_and_citation():
     assert len(saef.regions()) == 143
     assert len(saef.regions("aws")) == 37
-    assert len(saef.grids()) == 240
+    assert len(saef.grids()) == 241
     assert "eu-west-1" in saef.regions()
     assert "10.5281/zenodo.20443585" in saef.citation()
     assert "10.1016/j.spc.2026.11.003" in saef.citation()
@@ -239,3 +239,19 @@ def test_every_mapping_row_has_a_model_type_and_every_modality_class_has_factors
         else:
             for t in r["model_type"].split(";"):
                 assert (t, r["model_class"]) in factors, r["pattern"]
+
+
+def test_cached_weight_depends_on_the_workload():
+    kw = dict(model_class="B", region="eu-west-1", input_tokens=0, cached_input_tokens=1e6, output_tokens=0)
+    default = saef.estimate(**kw)
+    assert default.effective_tokens == pytest.approx(1e6 * 0.3 * 400 / 912 / 1.339, rel=1e-12)
+    assert saef.estimate(use_case="agentic", **kw).kg_co2e == default.kg_co2e
+    assert saef.estimate(use_case="inline", **kw).effective_tokens == pytest.approx(1e6 * 0.03 / 1.339, rel=1e-12)
+    chat = saef.estimate(use_case="chat", **kw).effective_tokens
+    assert chat == pytest.approx(1e6 * 0.3 * 282 / 794 / 1.339, rel=1e-12)
+    kw["output_tokens"] = 2820
+    assert saef.estimate(requests=10, **kw).effective_tokens == pytest.approx(chat + 2820 / 1.339, rel=1e-12)
+    assert saef.estimate(output_tokens_per_request=282, **kw).effective_tokens == pytest.approx(chat + 2820 / 1.339, rel=1e-12)
+    assert any("agentic default" in w for w in default.warnings)
+    with pytest.raises(saef.SaefError, match="use_case"):
+        saef.estimate(use_case="poetry", **kw)

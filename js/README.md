@@ -7,7 +7,7 @@ Use it to estimate the carbon (kg CO2e), energy (kWh) and water (L) of OpenAI, A
 ## Install
 
 ```bash
-npm install https://github.com/guillermollopis/soma-ai-emission-factors/releases/download/v3.13.0/somaai-saef-3.13.0.tgz
+npm install https://github.com/guillermollopis/soma-ai-emission-factors/releases/download/v3.14.0/somaai-saef-3.14.0.tgz
 ```
 
 The package is attached to each GitHub release until it is listed on npm as `somaai-saef`.
@@ -25,7 +25,7 @@ const e = estimate({ model: "gpt-4o-mini", inputTokens: 1200, outputTokens: 300,
 console.log(e.kgCo2e, e.kgCo2eHighCase); // central and conservative high case, kg CO2e
 console.log(e.kwh);                      // facility energy, kWh
 console.log(e.litres);                   // water in litres, or null where the region has no water factor
-console.log(e.modelClass, e.region, e.factorVersion); // "A" "eu-west-1" "3.7.0"
+console.log(e.modelClass, e.region, e.factorVersion); // "A" "eu-west-1" "3.8.0"
 
 estimate({ model: "gpt-4o", tokens: 1_000_000, region: "eu-west-1" }); // a billed total with no split
 console.log(factor("B", "eu-west-1").kgCo2ePer1mBilledTokens);
@@ -116,7 +116,7 @@ Units are `input_tokens`, `cached_input_tokens`, `text_output_tokens`, `image_ou
 
 `region` can be a cloud region id (AWS, Azure and Google Cloud, see `regions()`), an ISO-3 country code, a US eGRID subregion, `eu-27`, or omitted for the global average. A region that matches nothing throws `SaefError` with suggestions. The default comes from the `SAEF_REGION` environment variable in `estimateFromResponse`, `Tracker` and the middleware, then falls back to the global average. If you know where your provider serves your calls, pass it, because the grid mix changes the result a lot.
 
-Water is available for 17 regions, under two hydropower conventions (`litres` and `litresExclHydro`). Elsewhere `litres` is `null`, by design.
+Water is available for 18 regions, under two hydropower conventions (`litres` and `litresExclHydro`). Elsewhere `litres` is `null`, by design.
 
 ## What the numbers are
 
@@ -132,7 +132,7 @@ The factors follow the v3 lifecycle boundary. An estimate has four terms: electr
 
 These figures are modelled estimates built from published benchmarks, grid averages and lifecycle studies. They are not measurements of any provider's infrastructure. The tables carry six significant figures as arithmetic, but the inputs support about two. Report the central value with the high case, and read the methodology before quoting them.
 
-This package bundles the text tables of SAEF v3.7.0 (per-token values dated 2026-10-02, identical to v3.3.0). The non-text model types of v3.4.0 and v3.5.0 (embeddings, reranking, moderation, image generation, transcription, text-to-speech, realtime voice, video) are estimated with `estimateModality`. It covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
+This package bundles the text tables of SAEF v3.8.0. From v3.8.0 the cached-input weight depends on the workload, W_cache = W_in x max(0.10, O / (512 + O)) with O the output tokens per request: pass `useCase` ('chat', 'document', 'inline' or 'agentic'), `requests` or `outputTokensPerRequest`. With none of them the conservative agentic weight applies (0.1316). It is derived, pending a direct test. The non-text model types of v3.4.0 and v3.5.0 (embeddings, reranking, moderation, image generation, transcription, text-to-speech, realtime voice, video) are estimated with `estimateModality`. It covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
 
 ## EcoLogits and saef
 

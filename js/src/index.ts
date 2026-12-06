@@ -18,14 +18,14 @@ export type { ModalityEstimate, ModalityOptions, ModalityUsage } from "./modalit
 
 export { SaefError, DATASET_VERSION, DATASET_DOI, DATASET_VERSION_DOI, PAPER_DOI };
 
-export const VERSION = "3.13.0";
+export const VERSION = "3.14.0";
 
 const BIBTEX = `@misc{llopis2026somafactors,
   author       = {Llopis-Garcia, Guillermo},
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.7.0},
+  version      = {v3.8.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }
@@ -58,6 +58,12 @@ export interface EstimateInput {
   region?: string | null;
   /** Cloud provider ('aws', 'azure', 'gcp') to disambiguate a region id shared by several providers. */
   provider?: string | null;
+  /** Workload for the cached-input weight: 'chat', 'document', 'inline' or 'agentic' (the default when nothing is given). */
+  useCase?: string | null;
+  /** Output tokens per request O for the cached-input weight W_in x max(0.10, O / (512 + O)). */
+  outputTokensPerRequest?: number | null;
+  /** Number of requests; O = outputTokens / requests. */
+  requests?: number | null;
 }
 
 export interface Estimate {
@@ -103,6 +109,9 @@ export function estimate(a: EstimateInput): Estimate {
     outputTokens: a.outputTokens ?? 0,
     inputTokens: inp,
     cachedInputTokens: cached,
+    useCase: a.useCase,
+    outputTokensPerRequest: a.outputTokensPerRequest,
+    requests: a.requests,
   });
   const w = water(r.effectiveTokens, r.modelClass, a.provider, a.region);
   const wMl = w.available ? (w.mlTotalReig ?? null) : null;

@@ -39,7 +39,7 @@ print(r.kg_co2e, r.kg_co2e_high_case)             # central and conservative hig
 print(r.water_ml)                                 # mL, or None where the region has no water factor
 for s in r.provenance[:3]:
     print(s["file"], s["line"], s["column"])      # the file, line and column behind each number
-print(len(saef.regions()), saef.__version__, saef.DATASET_VERSION)  # 143 cloud regions, 3.13.0, 3.7.0
+print(len(saef.regions()), saef.__version__, saef.DATASET_VERSION)  # 143 cloud regions, 3.14.0, 3.8.0
 print(saef.citation())
 ```
 
@@ -76,7 +76,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case, {t['
 
 ```text
 1 10 20
-3.905e-07 kg CO2e, 6.250e-07 high case, 0.0018 mL
+3.761e-07 kg CO2e, 6.015e-07 high case, 0.0018 mL
 ```
 
 LangChain, installed with `pip install "saef[langchain]"`. This example uses a fake chat model so it runs offline. With a real model you pass the same handler in `callbacks`.
@@ -101,7 +101,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 LangChain v1 agents can use middleware instead of a callback. `SaefMiddleware` hooks `wrap_model_call` and `awrap_model_call`, records one estimate per model call, and with `attach=True` also writes the estimate to `AIMessage.response_metadata["saef"]`. It needs the `langchain` package, which the `langchain` extra installs. The example again uses a fake chat model.
@@ -129,8 +129,8 @@ print(out["messages"][-1].response_metadata["saef"]["kg_co2e"])
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
-2.894105237117252e-05
+3.068e-05 kg CO2e, 4.717e-05 high case
+3.068465686785111e-05
 ```
 
 LlamaIndex, installed with `pip install "saef[llamaindex]"`. `SaefEventHandler` listens to LlamaIndex's instrumentation events and records one estimate per finished chat or completion call, reading token usage from the provider's raw response. The model name comes from the raw response, then from the call's start event. Streaming calls count only if the last chunk carries usage. This example uses a fake LLM so it runs offline. With a real LLM you register the handler once and call it as usual.
@@ -165,7 +165,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 Haystack 2.x, installed with `pip install "saef[haystack]"`. `SaefTracker` is a pass-through component. Connect `replies` from a ChatGenerator, which carries the model and usage in each reply's `meta`. For a text Generator such as `OpenAIGenerator`, also connect its `meta` output to `meta`. It outputs the replies unchanged plus `saef`, one estimate dict per reply with a model name and token usage, and keeps running totals. This example uses a fake generator so it runs offline. With a real one you add, for example, `OpenAIChatGenerator` in its place.
@@ -197,9 +197,9 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```
 
 ```text
-2.894105237117252e-05
+3.068465686785111e-05
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen, Strands Agents and Google ADK. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
@@ -586,13 +586,13 @@ for k, v in span.attributes.items():
 ```
 
 ```text
-saef.co2e_g 2.894e-02
-saef.co2e_g_high 4.433e-02
-saef.energy_kwh 8.097e-05
-saef.water_l 1.204e-04
+saef.co2e_g 3.068e-02
+saef.co2e_g_high 4.717e-02
+saef.energy_kwh 8.672e-05
+saef.water_l 1.290e-04
 saef.region eu-west-1
 saef.model_class B
-saef.version 3.7.0
+saef.version 3.8.0
 saef.estimated True
 ```
 
@@ -629,10 +629,10 @@ saef_lf.score_response(resp, trace_id="0af7651916cd43dd8448eb211c80319c")
 ```
 
 ```text
-saef_co2e_g 2.894e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_co2e_g_high 4.433e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_energy_kwh 8.097e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_water_l 1.204e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g 3.068e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g_high 4.717e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_energy_kwh 8.672e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_water_l 1.290e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
 ```
 
 With a real client, call `saef_lf.score_response(resp)` inside `with get_client().start_as_current_observation(as_type="generation", ...)` to score that generation, or `saef_lf.score(model, input_tokens, output_tokens, cached_input_tokens, trace_id=...)` from token counts.
@@ -652,13 +652,13 @@ saef_hc.record("8f1c2a5e-0000-4000-8000-000000000000", "gpt-4o", 400, 300, cache
 ```
 
 ```text
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.028941052371172518'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04433480293129201'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.097023931477064e-05'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012040985110709485'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.030684656867851108'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04717207505109863'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.672307991455507e-05'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012896440043015607'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.7.0'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.8.0'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_estimated', 'value': 'true'}
 ```
 
@@ -683,7 +683,7 @@ print(e.model_class, f"{e.kg_co2e:.3e}", f"{e.kg_co2e_high_case:.3e}", f"{e.wate
 ```
 
 ```text
-B 2.231e-05 3.235e-05 0.0785
+B 2.867e-05 4.269e-05 0.1097
 ```
 
 Every figure is an estimate. Models the dataset treats as out of scope, such as music generation, and calls whose usage does not fit the model type, are skipped and counted in `totals()["skipped_calls"]`.
@@ -762,11 +762,11 @@ Example prompt, "Using SAEF, what is the carbon and water footprint of 2 million
 
 The factors follow the v3 lifecycle boundary. An estimate has four terms: electricity, embodied hardware and data-centre construction (charged on effective tokens) and amortised training (charged on billed tokens).
 
-- Effective tokens are output tokens plus weighted input tokens, divided by a reference-mix normaliser. Pass `tokens` for a billed total, which applies the default input share of 85% and no cache credit. Pass `output_tokens`, `input_tokens` and `cached_input_tokens` when your billing export gives the split.
+- Effective tokens are output tokens plus weighted input tokens, divided by a reference-mix normaliser. Pass `tokens` for a billed total, which applies the default input share of 85% and no cache credit. Pass `output_tokens`, `input_tokens` and `cached_input_tokens` when your billing export gives the split. From dataset v3.8.0 the cached-input weight depends on the workload, W_cache = 0.30 x max(0.10, O / (512 + O)) with O the output tokens per request: pass `use_case` (`chat`, `document`, `inline` or `agentic`), or `requests`, or `output_tokens_per_request`. With none of them the conservative agentic weight applies (0.1316). It is derived, pending a direct test.
 - Never multiply a billed token count by a per-effective-token footprint yourself. Use `estimate`, or the `kg_co2e_per_1m_billed_tokens` value from `factor`.
-- A model maps to class A, B or C through the text rows of 299 identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings. Closed models are class proxies by pricing tier, and the result says so in `warnings`. An unmapped identifier is assigned the conservative class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music and OCR models are out of scope and raise an error.
+- A model maps to class A, B or C through the text rows of 680 identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings. Closed models are class proxies by pricing tier, and the result says so in `warnings`. An unmapped identifier is assigned the conservative class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music and OCR models are out of scope and raise an error.
 - `region` can be a cloud region id (143 AWS, Azure and Google Cloud regions), an ISO-3 country code (210 countries and economies), a US eGRID subregion, `eu-27`, or `None` for the global average. A region that matches nothing raises `saef.SaefError` with suggestions.
-- Water covers 17 regions, under two hydropower conventions (`water_ml` and `water_ml_excl_hydro`). Elsewhere `water_ml` is `None`, by design.
+- Water covers 18 regions, under two hydropower conventions (`water_ml` and `water_ml_excl_hydro`). Elsewhere `water_ml` is `None`, by design.
 - `kg_co2e_high_case` is a conservative bound. The development line is reported separately and is never added to `kg_co2e`.
 
 ## Model types other than text (since dataset v3.4.0, speech, voice and video since v3.5.0)
@@ -775,29 +775,29 @@ Text models are charged on tokens by class A, B or C. Eleven more model types ha
 
 | Model type | Class | Unit | Facility Wh, central (low to high) | g CO2e, eu-west-1 | g CO2e, us-east-1 |
 |---|---|---|---|---|---|
-| Text embeddings | E-small | 1,000 input tokens | 0.00057 (9e-05 to 0.052) | 0.00017 (2.7e-05 to 0.016) | 0.00018 (2.9e-05 to 0.017) |
-|  | E-large | 1,000 input tokens | 0.016 (0.0019 to 0.45) | 0.0049 (0.00057 to 0.14) | 0.0052 (0.00061 to 0.15) |
-| Image embeddings | E-small | image | 0.00015 (2.3e-05 to 0.0023) | 4.4e-05 (7e-06 to 0.00069) | 4.7e-05 (7.5e-06 to 0.00074) |
-|  | E-large | image | 0.016 (0.00048 to 0.45) | 0.0049 (0.00015 to 0.14) | 0.0052 (0.00016 to 0.15) |
-| Reranking | R-small | search unit | 0.029 (0.00075 to 0.58) | 0.0087 (0.00023 to 0.17) | 0.0093 (0.00024 to 0.19) |
-|  | R-large | search unit | 0.48 (0.0094 to 23) | 0.15 (0.0028 to 6.8) | 0.16 (0.003 to 7.3) |
-| Moderation | M-A | call | 0.0081 (0.0002 to 0.059) | 0.0024 (6.1e-05 to 0.018) | 0.0026 (6.5e-05 to 0.019) |
-|  | M-B | call | 0.026 (0.00034 to 0.16) | 0.008 (0.0001 to 0.049) | 0.0085 (0.00011 to 0.053) |
-| Token-billed images | IMG-TOK-B | 1024x1024 image, high quality | 0.73 (0.45 to 2.7) | 0.22 (0.14 to 0.82) | 0.24 (0.15 to 0.88) |
-|  | IMG-TOK-A | image, size and quality unknown | 0.54 (0.23 to 2.7) | 0.16 (0.069 to 0.82) | 0.17 (0.074 to 0.88) |
+| Text embeddings | E-small | 1,000 input tokens | 0.00055 (9e-05 to 0.052) | 0.00017 (2.7e-05 to 0.016) | 0.00018 (2.9e-05 to 0.017) |
+|  | E-large | 1,000 input tokens | 0.016 (0.0019 to 0.45) | 0.0047 (0.00057 to 0.14) | 0.005 (0.00061 to 0.15) |
+| Image embeddings | E-small | image | 0.00014 (2.3e-05 to 0.0023) | 4.3e-05 (7e-06 to 0.00069) | 4.6e-05 (7.5e-06 to 0.00074) |
+|  | E-large | image | 0.016 (0.00048 to 0.45) | 0.0047 (0.00015 to 0.14) | 0.005 (0.00016 to 0.15) |
+| Reranking | R-small | search unit | 0.028 (0.00075 to 0.58) | 0.0083 (0.00023 to 0.17) | 0.0089 (0.00024 to 0.19) |
+|  | R-large | search unit | 0.47 (0.0094 to 23) | 0.14 (0.0028 to 6.8) | 0.15 (0.003 to 7.3) |
+| Moderation | M-A | call | 0.0078 (0.00019 to 0.056) | 0.0023 (5.6e-05 to 0.017) | 0.0025 (6e-05 to 0.018) |
+|  | M-B | call | 0.025 (0.00033 to 0.15) | 0.0075 (9.8e-05 to 0.046) | 0.008 (0.0001 to 0.049) |
+| Token-billed images | IMG-TOK-B | 1024x1024 image, high quality | 0.69 (0.42 to 2.6) | 0.21 (0.13 to 0.78) | 0.22 (0.14 to 0.83) |
+|  | IMG-TOK-A | image, size and quality unknown | 0.54 (0.23 to 2.6) | 0.16 (0.069 to 0.78) | 0.17 (0.074 to 0.83) |
 | Per-image diffusion | D-small | image up to 1.05 MP | 0.54 (0.23 to 0.87) | 0.16 (0.069 to 0.26) | 0.17 (0.074 to 0.28) |
 |  | D-large | image up to 1.05 MP | 3.2 (2.4 to 4.4) | 0.97 (0.73 to 1.3) | 1 (0.78 to 1.4) |
 | Transcription | STT-ENC | audio minute | 0.06 (0.01 to 0.34) | 0.018 (0.0031 to 0.1) | 0.019 (0.0033 to 0.11) |
-|  | STT-LLM-A | audio minute | 0.027 (0.012 to 0.054) | 0.0081 (0.0037 to 0.016) | 0.0087 (0.0039 to 0.017) |
-|  | STT-LLM-B | audio minute | 0.088 (0.041 to 0.15) | 0.027 (0.012 to 0.045) | 0.028 (0.013 to 0.048) |
-| Text-to-speech | TTS-B | 1,000 characters | 0.083 (0.039 to 0.54) | 0.025 (0.012 to 0.16) | 0.027 (0.013 to 0.18) |
-|  | TTS-B | audio minute | 0.075 (0.041 to 0.41) | 0.022 (0.012 to 0.12) | 0.024 (0.013 to 0.13) |
-| Realtime voice, turn-based | RT-A | 1,000 audio output tokens | 0.059 (0.032 to 0.12) | 0.018 (0.0097 to 0.036) | 0.019 (0.01 to 0.038) |
-|  | RT-B | 1,000 audio output tokens | 0.19 (0.11 to 0.33) | 0.058 (0.033 to 0.098) | 0.062 (0.035 to 0.11) |
-|  | RT-A | conversation minute (fallback) | 0.11 (0.02 to 1.3) | 0.033 (0.0059 to 0.38) | 0.035 (0.0063 to 0.41) |
-|  | RT-B | conversation minute (fallback) | 0.36 (0.066 to 3.5) | 0.11 (0.02 to 1.1) | 0.11 (0.021 to 1.1) |
-|  | RT-C | conversation minute (fallback) | 1.3 (0.13 to 16) | 0.4 (0.04 to 4.9) | 0.43 (0.043 to 5.3) |
-| Realtime voice, full-duplex | FD-A | active session minute | 0.084 (0.026 to 0.19) | 0.025 (0.008 to 0.057) | 0.027 (0.0085 to 0.061) |
+|  | STT-LLM-A | audio minute | 0.026 (0.011 to 0.051) | 0.0078 (0.0034 to 0.015) | 0.0083 (0.0036 to 0.016) |
+|  | STT-LLM-B | audio minute | 0.083 (0.039 to 0.14) | 0.025 (0.012 to 0.042) | 0.027 (0.012 to 0.045) |
+| Text-to-speech | TTS-B | 1,000 characters | 0.08 (0.036 to 0.51) | 0.024 (0.011 to 0.15) | 0.026 (0.011 to 0.16) |
+|  | TTS-B | audio minute | 0.072 (0.037 to 0.38) | 0.022 (0.011 to 0.12) | 0.023 (0.012 to 0.12) |
+| Realtime voice, turn-based | RT-A | 1,000 audio output tokens | 0.057 (0.03 to 0.11) | 0.017 (0.0089 to 0.034) | 0.018 (0.0095 to 0.036) |
+|  | RT-B | 1,000 audio output tokens | 0.18 (0.1 to 0.3) | 0.055 (0.031 to 0.092) | 0.059 (0.033 to 0.098) |
+|  | RT-A | conversation minute (fallback) | 0.12 (0.017 to 1.3) | 0.035 (0.0051 to 0.39) | 0.037 (0.0055 to 0.41) |
+|  | RT-B | conversation minute (fallback) | 0.37 (0.059 to 3.5) | 0.11 (0.018 to 1) | 0.12 (0.019 to 1.1) |
+|  | RT-C | conversation minute (fallback) | 1.4 (0.12 to 16) | 0.42 (0.035 to 4.9) | 0.44 (0.038 to 5.3) |
+| Realtime voice, full-duplex | FD-A | active session minute | 0.081 (0.024 to 0.18) | 0.024 (0.0073 to 0.054) | 0.026 (0.0079 to 0.058) |
 | Video | V-A | second at 720p | 24 (4.8 to 77) | 7.1 (1.4 to 23) | 7.6 (1.5 to 25) |
 |  | V-B | second at 720p | 83 (22 to 338) | 25 (6.5 to 102) | 27 (7 to 109) |
 |  | V-B | second at 1080p | 186 (26 to 1452) | 56 (7.8 to 437) | 60 (8.4 to 468) |
@@ -842,7 +842,7 @@ saef modality --model dall-e-3 --unit images --count 100 --region eu-west-1
 
 These figures are modelled estimates built from published benchmarks, grid averages and lifecycle studies. They are not measurements of any provider's infrastructure. The tables carry six significant figures as arithmetic, but the inputs support about two. Report the central value with the high case, and read the methodology before quoting them.
 
-This package bundles the SAEF v3.7.0 tables (text per-token values dated 2026-10-02 and identical to v3.3.0, plus the non-text model types) and covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
+This package bundles the SAEF v3.8.0 tables (text per-token values and the non-text model types) and covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
 
 ## Licence
 
