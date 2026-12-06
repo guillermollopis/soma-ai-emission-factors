@@ -22,7 +22,7 @@ def test_estimate_footprint_matches_core():
 
 def test_energy_matches_readme_figure_for_class_b_chat():
     r = m.estimate_chat_usage(1, "gpt-4o")
-    assert r["energy"]["facility_wh"] == pytest.approx(0.099, abs=0.001)
+    assert r["energy"]["facility_wh"] == pytest.approx(0.093, abs=0.001)
     assert "1210" in r["assumption"]
 
 

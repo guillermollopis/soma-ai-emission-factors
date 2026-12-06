@@ -5,14 +5,14 @@ from . import _calc, _modality
 from ._calc import SaefError
 from ._modality import ModalityEstimate
 
-DATASET_VERSION = "3.7.0"
+DATASET_VERSION = "3.8.0"
 
 BIBTEX = """@misc{llopis2026somafactors,
   author       = {Llopis-Garcia, Guillermo},
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.7.0},
+  version      = {v3.8.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }
@@ -131,6 +131,9 @@ def estimate(
     cached_input_tokens=0.0,
     usage=None,
     megapixels=None,
+    use_case=None,
+    output_tokens_per_request=None,
+    requests=None,
 ):
     """Estimate kg CO2e (and water in mL where the region has a water factor) for AI inference.
 
@@ -143,6 +146,9 @@ def estimate(
     ModalityEstimate. usage is a dict of billed units, such as {"image_output_tokens": 4160, "images": 1},
     {"audio_minutes": 12} or {"input_tokens": 1e6}, and routes by unit before name. megapixels scales per-image
     diffusion models above 1024x1024.
+
+    Cached input is weighted W_cache = W_in x r(O), with O the output tokens per request: from output_tokens / requests,
+    else output_tokens_per_request, else use_case ("chat", "document", "inline", "agentic"), else the agentic default.
     """
     if usage is not None:
         if tokens is not None or output_tokens is not None or input_tokens or cached_input_tokens:
@@ -183,7 +189,8 @@ def estimate(
     r = _calc.emissions(
         model=model, model_class=model_class, provider=provider, region=region,
         billed_tokens=tokens, output_tokens=output_tokens or 0.0,
-        input_tokens=input_tokens, cached_input_tokens=cached_input_tokens,
+        input_tokens=input_tokens, cached_input_tokens=cached_input_tokens, use_case=use_case,
+        output_tokens_per_request=output_tokens_per_request, requests=requests,
     )
     w = _calc.water(r["effective_tokens"], r["model_class"], provider, region)
     return Estimate(

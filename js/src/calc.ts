@@ -14,6 +14,7 @@ const D = raw as unknown as {
   datasetVersionDoi: string;
   paperDoi: string;
   constants: Row[];
+  cacheWeights: Row[];
   modelClassMapping: Row[];
   modalityFactors: Row[];
   modelFactors: Row[];
@@ -289,8 +290,54 @@ export function resolveRegion(provider?: string | null, region?: string | null):
   throw new SaefError(msg);
 }
 
-export const effectiveTokens = (output = 0, uncachedInput = 0, cachedInput = 0): number =>
-  (output + constant("W_in") * uncachedInput + constant("W_cache") * cachedInput) / constant("D");
+export const USE_CASES: Record<string, string> = {
+  chat: "short_chat",
+  short_chat: "short_chat",
+  document: "document_heavy",
+  document_heavy: "document_heavy",
+  inline: "coding_inline_completion",
+  inline_completion: "coding_inline_completion",
+  coding_inline_completion: "coding_inline_completion",
+  agentic: "coding_agentic",
+  coding_agentic: "coding_agentic",
+};
+
+const cacheRows = new Map(D.cacheWeights.map((r) => [r.use_case, r]));
+
+/** W_cache / W_in = max(r_floor, O / (K + O)) for a request with O output tokens. */
+export const cacheRatio = (outputTokensPerRequest: number): number =>
+  Math.max(constant("cache_ratio_floor"), outputTokensPerRequest / (constant("cache_k") + outputTokensPerRequest));
+
+const thousands = (x: number): string => Math.round(x).toLocaleString("en-US");
+
+/** [W_cache, how]: O from outputTokens / requests, else outputTokensPerRequest, else the useCase row, else the agentic default. */
+export function cacheWeight(
+  useCase?: string | null,
+  outputTokensPerRequest?: number | null,
+  requests?: number | null,
+  outputTokens = 0,
+): [number, string] {
+  if (requests) {
+    const o = outputTokens / requests;
+    return [constant("W_in") * cacheRatio(o), `O = ${thousands(o)} output tokens per request (output tokens / requests)`];
+  }
+  if (outputTokensPerRequest != null) {
+    return [
+      constant("W_in") * cacheRatio(outputTokensPerRequest),
+      `O = ${thousands(outputTokensPerRequest)} output tokens per request (given)`,
+    ];
+  }
+  const key = useCase ? USE_CASES[String(useCase).toLowerCase()] : undefined;
+  if (useCase && !key) {
+    throw new SaefError(`Unknown useCase ${pyRepr(useCase)}; use one of ${Object.keys(USE_CASES).sort().join(", ")}`);
+  }
+  const o = (cacheRows.get(key ?? "unclassified_default") as Row).output_tokens_per_request;
+  const how = key ? `workload ${key}: O = ${o}` : `workload not stated: the agentic default, O = ${o}`;
+  return [constant("W_in") * cacheRatio(parseFloat(o)), how];
+}
+
+export const effectiveTokens = (output = 0, uncachedInput = 0, cachedInput = 0, wCache?: number): number =>
+  (output + constant("W_in") * uncachedInput + (wCache ?? cacheWeight()[0]) * cachedInput) / constant("D");
 
 export const effectiveFromBilled = (billed: number): number => {
   const s = constant("default_input_share");
@@ -392,6 +439,9 @@ export interface EmissionsInput {
   outputTokens?: number;
   inputTokens?: number;
   cachedInputTokens?: number;
+  useCase?: string | null;
+  outputTokensPerRequest?: number | null;
+  requests?: number | null;
 }
 
 export function emissions(a: EmissionsInput): Emissions {
@@ -447,8 +497,16 @@ export function emissions(a: EmissionsInput): Emissions {
     const out = a.outputTokens ?? 0;
     const inp = a.inputTokens ?? 0;
     billed = inp + cached + out;
-    tEff = effectiveTokens(out, inp, cached);
-    if (!cached) warnings.push("no cached-token count given, so no cache credit was taken");
+    const [wc, how] = cacheWeight(a.useCase, a.outputTokensPerRequest, a.requests, out);
+    tEff = effectiveTokens(out, inp, cached, wc);
+    if (cached) {
+      warnings.push(
+        `cached input weighted at W_cache = ${wc.toFixed(4)} = W_in x r(O), ${how}; derived from the physics of a cache read, ` +
+          "pending measurement (paper 2 extension H3). The provider price ratio 0.10 is the lower bound",
+      );
+    } else {
+      warnings.push("no cached-token count given, so no cache credit was taken");
+    }
   }
 
   let f = own ? modelTerms(own, reg) : null;

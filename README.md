@@ -11,7 +11,7 @@ The published dataset is re-checked automatically every week by a public workflo
 
 SOMA AI Emission Factors (SAEF) is a versioned dataset of estimated carbon and water factors for AI inference, by model class and by region, built for Scope 3 Category 1 reporting under the GHG Protocol and CSRD. It covers 210 countries and economies, 27 US eGRID subregions and 143 AWS, Azure and Google Cloud regions. Every factor traces to a file and a source, and the calculator returns the file, line and column behind each number. Published by [SOMA AI](https://somaai.earth), Barcelona, under a non-commercial licence, see the Licence section. The method is published in Sustainable Production and Consumption 70 (2026) 320-347, https://doi.org/10.1016/j.spc.2026.11.003 (free preprint arXiv 2606.10660).
 
-This repository holds the v3.7.0 tables (lifecycle boundary; text per-token factor values dated 2026-10-02 and identical to v3.2.0 and v3.3.0; v3.7.0 changes only the model mapping, with 11 new rows and the Nova multimodal embeddings now in scope; v3.7.0 version DOI [10.5281/zenodo.24785467](https://doi.org/10.5281/zenodo.24785467); v3.6.0 changes only the Tier 2b reasoning multiplier of the full deposit, from 25 to 3, which the Python package does not use; v3.6.0 version DOI [10.5281/zenodo.24653736](https://doi.org/10.5281/zenodo.24653736); v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
+This repository holds the v3.8.0 tables (lifecycle boundary; v3.8.0 changes the method: the cached-input weight now depends on the workload, class factors move by up to 6.2%, the model mapping grows from 299 to 680 rows, Alberta gets its own grid row and AWS Spain (eu-south-2) is the 18th region with water factors; v3.8.0 version DOI [10.5281/zenodo.24873588](https://doi.org/10.5281/zenodo.24873588); v3.7.0 changes only the model mapping, with 11 new rows and the Nova multimodal embeddings now in scope; v3.7.0 version DOI [10.5281/zenodo.24785467](https://doi.org/10.5281/zenodo.24785467); v3.6.0 changes only the Tier 2b reasoning multiplier of the full deposit, from 25 to 3, which the Python package does not use; v3.6.0 version DOI [10.5281/zenodo.24653736](https://doi.org/10.5281/zenodo.24653736); v3.5.0 version DOI [10.5281/zenodo.24596349](https://doi.org/10.5281/zenodo.24596349); v3.4.0 ([10.5281/zenodo.24591290](https://doi.org/10.5281/zenodo.24591290)) adds embeddings, reranking, moderation, image generation and transcription, and v3.5.0 adds text-to-speech, realtime voice and video) and the source of the `saef` Python package. The complete deposit, with the reference calculator, the generator scripts and the supplementary documents, is on [Zenodo](https://doi.org/10.5281/zenodo.20443585).
 
 ## How can I measure the environmental impact of the AI I use?
 
@@ -34,7 +34,7 @@ Count usage per tool, such as seats, messages or tokens, and multiply by a per-q
 
 ### How do I calculate CO2e from LLM API token usage?
 
-Divide billed tokens by one million and multiply by the SAEF factor F (kg CO2e per million tokens) for the model class and region: `kg CO2e = T_billed / 1e6 x F`. This one-line form assumes the dataset's default mix of input and output tokens and gives no cache credit. For a different mix, use the full form on the [formula page](https://somaai.earth/ai-footprint/how-to/llm-token-co2e-formula). For a mid-size model, F is 0.00714 kg per million tokens in EU North (Sweden) and 0.0261 kg in US East (N. Virginia).
+Divide billed tokens by one million and multiply by the SAEF factor F (kg CO2e per million tokens) for the model class and region: `kg CO2e = T_billed / 1e6 x F`. This one-line form assumes the dataset's default mix of input and output tokens and gives no cache credit. For a different mix, use the full form on the [formula page](https://somaai.earth/ai-footprint/how-to/llm-token-co2e-formula). For a mid-size model, F is 0.00688 kg per million tokens in EU North (Sweden) and 0.0246 kg in US East (N. Virginia).
 
 ### Which tool fits which kind of AI use?
 
@@ -54,7 +54,7 @@ No. Providers do not publish per-customer energy for the requests you send, so a
 
 ### How much electricity does one AI prompt use?
 
-SAEF estimates 0.03 to 0.37 Wh at facility level for a 1,210-token chat exchange, from a small (class A) to a large (class C) model, and 0.099 Wh for a mid-size (class B) model. Published figures for comparison are 0.24 Wh for the median Gemini Apps text prompt (Google, August 2025) and about 0.3 Wh for a GPT-4o query (Epoch AI). Long documents, coding agents and reasoning modes process far more tokens and use far more.
+SAEF estimates 0.03 to 0.35 Wh at facility level for a 1,210-token chat exchange, from a small (class A) to a large (class C) model, and 0.093 Wh for a mid-size (class B) model. Published figures for comparison are 0.24 Wh for the median Gemini Apps text prompt (Google, August 2025) and about 0.3 Wh for a GPT-4o query (Epoch AI). Long documents, coding agents and reasoning modes process far more tokens and use far more.
 
 ### How much water does ChatGPT or another AI chatbot use per prompt?
 
@@ -88,7 +88,7 @@ r.kg_co2e, r.kg_co2e_high_case, r.water_ml                      # estimates, wit
 saef estimate --tokens 1000000 --model gpt-4o-mini --region eu-west-1
 ```
 
-The package bundles the eleven CSV files below and has no dependencies. It is built from this repository with `python scripts/sync_data.py && python -m build`.
+The package bundles the twelve CSV files below (all but `term_constants.csv`) and has no dependencies. It is built from this repository with `python scripts/sync_data.py && python -m build`.
 
 ## Integrations
 
@@ -112,7 +112,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case, {t['
 
 ```text
 1 10 20
-3.905e-07 kg CO2e, 6.250e-07 high case, 0.0018 mL
+3.761e-07 kg CO2e, 6.015e-07 high case, 0.0018 mL
 ```
 
 On the LiteLLM proxy, list the ready-made instance in config.yaml. It takes the region from `SAEF_REGION` and writes one JSON line per call (estimate, `call_id`, and the cost LiteLLM reports) to the file in `SAEF_LOG_PATH`.
@@ -144,7 +144,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 LangChain v1 agents can use middleware instead of a callback. `SaefMiddleware` hooks `wrap_model_call` and `awrap_model_call`, records one estimate per model call, and with `attach=True` also writes the estimate to `AIMessage.response_metadata["saef"]`. It needs the `langchain` package, which the `langchain` extra installs. The example again uses a fake chat model.
@@ -172,8 +172,8 @@ print(out["messages"][-1].response_metadata["saef"]["kg_co2e"])
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
-2.894105237117252e-05
+3.068e-05 kg CO2e, 4.717e-05 high case
+3.068465686785111e-05
 ```
 
 LlamaIndex, installed with `pip install "saef[llamaindex]"`. `SaefEventHandler` listens to LlamaIndex's instrumentation events and records one estimate per finished chat or completion call, reading token usage from the provider's raw response. The model name comes from the raw response, then from the call's start event. Streaming calls count only if the last chunk carries usage. This example uses a fake LLM so it runs offline. With a real LLM you register the handler once and call it as usual.
@@ -208,7 +208,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 Haystack 2.x, installed with `pip install "saef[haystack]"`. `SaefTracker` is a pass-through component. Connect `replies` from a ChatGenerator, which carries the model and usage in each reply's `meta`. For a text Generator such as `OpenAIGenerator`, also connect its `meta` output to `meta`. It outputs the replies unchanged plus `saef`, one estimate dict per reply with a model name and token usage, and keeps running totals. This example uses a fake generator so it runs offline. With a real one you add, for example, `OpenAIChatGenerator` in its place.
@@ -240,9 +240,9 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```
 
 ```text
-2.894105237117252e-05
+3.068465686785111e-05
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy and CrewAI. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
@@ -439,13 +439,13 @@ for k, v in span.attributes.items():
 ```
 
 ```text
-saef.co2e_g 2.894e-02
-saef.co2e_g_high 4.433e-02
-saef.energy_kwh 8.097e-05
-saef.water_l 1.204e-04
+saef.co2e_g 3.068e-02
+saef.co2e_g_high 4.717e-02
+saef.energy_kwh 8.672e-05
+saef.water_l 1.290e-04
 saef.region eu-west-1
 saef.model_class B
-saef.version 3.7.0
+saef.version 3.8.0
 saef.estimated True
 ```
 
@@ -498,10 +498,10 @@ saef_lf.score_response(resp, trace_id="0af7651916cd43dd8448eb211c80319c")
 ```
 
 ```text
-saef_co2e_g 2.894e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_co2e_g_high 4.433e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_energy_kwh 8.097e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_water_l 1.204e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g 3.068e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g_high 4.717e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_energy_kwh 8.672e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_water_l 1.290e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
 ```
 
 With a real client, call `saef_lf.score_response(resp)` inside `with get_client().start_as_current_observation(as_type="generation", ...)` to score that generation, or `saef_lf.score(model, input_tokens, output_tokens, cached_input_tokens, trace_id=...)` from token counts.
@@ -521,13 +521,13 @@ saef_hc.record("8f1c2a5e-0000-4000-8000-000000000000", "gpt-4o", 400, 300, cache
 ```
 
 ```text
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.028941052371172518'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04433480293129201'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.097023931477064e-05'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012040985110709485'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.030684656867851108'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04717207505109863'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.672307991455507e-05'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012896440043015607'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.7.0'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.8.0'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_estimated', 'value': 'true'}
 ```
 
@@ -552,7 +552,7 @@ print(e.model_class, f"{e.kg_co2e:.3e}", f"{e.kg_co2e_high_case:.3e}", f"{e.wate
 ```
 
 ```text
-B 2.231e-05 3.235e-05 0.0785
+B 2.867e-05 4.269e-05 0.1097
 ```
 
 Every figure is an estimate. Models the dataset treats as out of scope, such as music generation, and calls whose usage does not fit the model type, are skipped and counted in `totals()["skipped_calls"]`.
@@ -634,15 +634,17 @@ Example prompt, "Using SAEF, what is the carbon and water footprint of 2 million
 | File | Rows | What it contains |
 |---|---|---|
 | `cloud_region_factors.csv` | 143 | Class A, B and C factors for each AWS, Azure and Google Cloud region, resolved to a grid, with the confidence of the region mapping |
-| `grid_intensity_all.csv` | 240 | Grid carbon intensity (kg CO2e per kWh) for 210 countries and economies, 27 US eGRID subregions, EU-27, the world average and one subnational row, with the class factors at each grid |
-| `factors_v3_lifecycle.csv` | 102 | Class factors by class, GPU (H100 central, B200 sensitivity) and printed region, with the energy and the four terms |
+| `grid_intensity_all.csv` | 241 | Grid carbon intensity (kg CO2e per kWh) for 210 countries and economies, 27 US eGRID subregions, EU-27, the world average and two subnational rows (Quebec and Alberta), with the class factors at each grid |
+| `factors_v3_lifecycle.csv` | 108 | Class factors by class, GPU (H100 central, B200 sensitivity) and printed region, with the energy and the four terms |
 | `model_factors.csv` | 32 | Factors for the 18 measured open-weight models on H100 and B200, from the ML.ENERGY Leaderboard v3 |
-| `model_class_mapping.csv` | 299 | Identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings, mapped to a model type (`model_type`, default `text`) and its class, plus the class C default for unmapped names |
+| `model_class_mapping.csv` | 680 | Identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings, mapped to a model type (`model_type`, default `text`) and its class, plus the class C default for unmapped names |
 | `modality_factors.csv` | 101 | GPU, server and facility energy, lifecycle terms, and CO2e and water at reference regions per functional unit of the non-text model types, with low, central and high |
 | `modality_sources.csv` | 35 | Sources of `modality_factors.csv`, with licence and role |
-| `region_water_factors.csv` | 17 | On-site and off-site water factors under both hydropower conventions, with AWARE 2.0 scarcity weighting |
-| `region_grid_crosswalk.csv` | 17 | Printed region ids mapped to grids |
-| `token_basis_constants.csv` | 7 | Weights that convert billed tokens to effective tokens |
+| `region_water_factors.csv` | 18 | On-site and off-site water factors under both hydropower conventions, with AWARE 2.0 scarcity weighting |
+| `region_grid_crosswalk.csv` | 18 | Printed region ids mapped to grids |
+| `token_basis_constants.csv` | 9 | Weights that convert billed tokens to effective tokens, with the cached-input rule constants |
+| `cache_weight_by_workload.csv` | 6 | Cached-input weight by workload (chat, document-heavy, inline completion, agentic, the unstated default and the benchmark runs) |
+| `term_constants.csv` | 3 | Class energy and lifecycle constants (H100) read by `scripts/build_modality_factors.py`; not bundled in the package |
 | `reserved_capacity_factors.csv` | 3 | Factors per accelerator-hour for provisioned capacity |
 | `src/saef/` | n/a | The Python package: a standard-library calculator over these files |
 
@@ -654,15 +656,18 @@ An estimate has four terms. Electricity, embodied hardware and data-centre const
 
 ```
 kg CO2e = T_eff / 1e6 x inference footprint  +  T_billed / 1e6 x training term
-T_eff   = (T_out + 0.30 x T_in_uncached + 0.05 x T_in_cached) / 1.339
+T_eff   = (T_out + 0.30 x T_in_uncached + W_cache x T_in_cached) / 1.339
+W_cache = 0.30 x max(0.10, O / (512 + O)),  O = output tokens per request
 ```
+
+From v3.8.0 the cached-input weight depends on the workload. A cache hit skips prefill, but each decode step still reads the cached blocks, so the weight grows with the output length of the request. Pass `use_case` (`chat`, `document`, `inline` or `agentic`), or `requests` with the output count, or `output_tokens_per_request`. With none of them the agentic weight applies (O = 400, W_cache 0.1316), which is the conservative choice. The weight is derived, pending a direct test (paper 2 extension H3). The provider cache-read price ratio, 0.10, is its lower bound. `cache_weight_by_workload.csv` lists every value.
 
 Never multiply a billed token count by an inference footprint. At the default mix that overstates the result by about 3.1 times. Where only a billed total is known, use the default-mix factor per billed token, which already carries the conversion (0.302465 effective tokens per billed token at an 85% input share with no cache credit).
 
 - An unmapped identifier is assigned class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music, OCR and fine-tuning jobs are out of scope.
 - Non-text and out-of-scope rows win over any text-model row that also matches, so a name like `gpt-4o-mini-transcribe` never receives a text class. Bedrock camelCase names such as `TitanEmbeddingV2-Text` are split at case boundaries before matching.
 - Token basis. Cache-write tokens (Anthropic `cache_creation_input_tokens`, Bedrock `cacheWriteInputTokens`) count as uncached input, weight W_in. Reasoning and thinking tokens count as output. OpenAI, Anthropic and Bedrock already include them in billed output, so add nothing. Gemini reports `thoughtsTokenCount` separately from `candidatesTokenCount`, so add it to output. Gemini counts cached content inside `promptTokenCount` (`cachedContentTokenCount` is that part) and reports `toolUsePromptTokenCount` outside it, so add the tool-use prompt tokens to uncached input. Bedrock `inputTokens` excludes both cache reads and cache writes.
-- Unknown or global regions use the global-average grid. Water has no fallback, and covers 17 regions only.
+- Unknown or global regions use the global-average grid. Water has no fallback, and covers 18 regions only.
 - Each result carries a conservative high case. A development line is reported separately and never added to a total.
 - Six significant figures are arithmetic, not evidence. The inputs support about two. Report the central value with the high case.
 
@@ -674,29 +679,29 @@ Text models are charged on tokens by class A, B or C. Eleven more model types ha
 
 | Model type | Class | Unit | Facility Wh, central (low to high) | g CO2e, eu-west-1 | g CO2e, us-east-1 |
 |---|---|---|---|---|---|
-| Text embeddings | E-small | 1,000 input tokens | 0.00057 (9e-05 to 0.052) | 0.00017 (2.7e-05 to 0.016) | 0.00018 (2.9e-05 to 0.017) |
-|  | E-large | 1,000 input tokens | 0.016 (0.0019 to 0.45) | 0.0049 (0.00057 to 0.14) | 0.0052 (0.00061 to 0.15) |
-| Image embeddings | E-small | image | 0.00015 (2.3e-05 to 0.0023) | 4.4e-05 (7e-06 to 0.00069) | 4.7e-05 (7.5e-06 to 0.00074) |
-|  | E-large | image | 0.016 (0.00048 to 0.45) | 0.0049 (0.00015 to 0.14) | 0.0052 (0.00016 to 0.15) |
-| Reranking | R-small | search unit | 0.029 (0.00075 to 0.58) | 0.0087 (0.00023 to 0.17) | 0.0093 (0.00024 to 0.19) |
-|  | R-large | search unit | 0.48 (0.0094 to 23) | 0.15 (0.0028 to 6.8) | 0.16 (0.003 to 7.3) |
-| Moderation | M-A | call | 0.0081 (0.0002 to 0.059) | 0.0024 (6.1e-05 to 0.018) | 0.0026 (6.5e-05 to 0.019) |
-|  | M-B | call | 0.026 (0.00034 to 0.16) | 0.008 (0.0001 to 0.049) | 0.0085 (0.00011 to 0.053) |
-| Token-billed images | IMG-TOK-B | 1024x1024 image, high quality | 0.73 (0.45 to 2.7) | 0.22 (0.14 to 0.82) | 0.24 (0.15 to 0.88) |
-|  | IMG-TOK-A | image, size and quality unknown | 0.54 (0.23 to 2.7) | 0.16 (0.069 to 0.82) | 0.17 (0.074 to 0.88) |
+| Text embeddings | E-small | 1,000 input tokens | 0.00055 (9e-05 to 0.052) | 0.00017 (2.7e-05 to 0.016) | 0.00018 (2.9e-05 to 0.017) |
+|  | E-large | 1,000 input tokens | 0.016 (0.0019 to 0.45) | 0.0047 (0.00057 to 0.14) | 0.005 (0.00061 to 0.15) |
+| Image embeddings | E-small | image | 0.00014 (2.3e-05 to 0.0023) | 4.3e-05 (7e-06 to 0.00069) | 4.6e-05 (7.5e-06 to 0.00074) |
+|  | E-large | image | 0.016 (0.00048 to 0.45) | 0.0047 (0.00015 to 0.14) | 0.005 (0.00016 to 0.15) |
+| Reranking | R-small | search unit | 0.028 (0.00075 to 0.58) | 0.0083 (0.00023 to 0.17) | 0.0089 (0.00024 to 0.19) |
+|  | R-large | search unit | 0.47 (0.0094 to 23) | 0.14 (0.0028 to 6.8) | 0.15 (0.003 to 7.3) |
+| Moderation | M-A | call | 0.0078 (0.00019 to 0.056) | 0.0023 (5.6e-05 to 0.017) | 0.0025 (6e-05 to 0.018) |
+|  | M-B | call | 0.025 (0.00033 to 0.15) | 0.0075 (9.8e-05 to 0.046) | 0.008 (0.0001 to 0.049) |
+| Token-billed images | IMG-TOK-B | 1024x1024 image, high quality | 0.69 (0.42 to 2.6) | 0.21 (0.13 to 0.78) | 0.22 (0.14 to 0.83) |
+|  | IMG-TOK-A | image, size and quality unknown | 0.54 (0.23 to 2.6) | 0.16 (0.069 to 0.78) | 0.17 (0.074 to 0.83) |
 | Per-image diffusion | D-small | image up to 1.05 MP | 0.54 (0.23 to 0.87) | 0.16 (0.069 to 0.26) | 0.17 (0.074 to 0.28) |
 |  | D-large | image up to 1.05 MP | 3.2 (2.4 to 4.4) | 0.97 (0.73 to 1.3) | 1 (0.78 to 1.4) |
 | Transcription | STT-ENC | audio minute | 0.06 (0.01 to 0.34) | 0.018 (0.0031 to 0.1) | 0.019 (0.0033 to 0.11) |
-|  | STT-LLM-A | audio minute | 0.027 (0.012 to 0.054) | 0.0081 (0.0037 to 0.016) | 0.0087 (0.0039 to 0.017) |
-|  | STT-LLM-B | audio minute | 0.088 (0.041 to 0.15) | 0.027 (0.012 to 0.045) | 0.028 (0.013 to 0.048) |
-| Text-to-speech | TTS-B | 1,000 characters | 0.083 (0.039 to 0.54) | 0.025 (0.012 to 0.16) | 0.027 (0.013 to 0.18) |
-|  | TTS-B | audio minute | 0.075 (0.041 to 0.41) | 0.022 (0.012 to 0.12) | 0.024 (0.013 to 0.13) |
-| Realtime voice, turn-based | RT-A | 1,000 audio output tokens | 0.059 (0.032 to 0.12) | 0.018 (0.0097 to 0.036) | 0.019 (0.01 to 0.038) |
-|  | RT-B | 1,000 audio output tokens | 0.19 (0.11 to 0.33) | 0.058 (0.033 to 0.098) | 0.062 (0.035 to 0.11) |
-|  | RT-A | conversation minute (fallback) | 0.11 (0.02 to 1.3) | 0.033 (0.0059 to 0.38) | 0.035 (0.0063 to 0.41) |
-|  | RT-B | conversation minute (fallback) | 0.36 (0.066 to 3.5) | 0.11 (0.02 to 1.1) | 0.11 (0.021 to 1.1) |
-|  | RT-C | conversation minute (fallback) | 1.3 (0.13 to 16) | 0.4 (0.04 to 4.9) | 0.43 (0.043 to 5.3) |
-| Realtime voice, full-duplex | FD-A | active session minute | 0.084 (0.026 to 0.19) | 0.025 (0.008 to 0.057) | 0.027 (0.0085 to 0.061) |
+|  | STT-LLM-A | audio minute | 0.026 (0.011 to 0.051) | 0.0078 (0.0034 to 0.015) | 0.0083 (0.0036 to 0.016) |
+|  | STT-LLM-B | audio minute | 0.083 (0.039 to 0.14) | 0.025 (0.012 to 0.042) | 0.027 (0.012 to 0.045) |
+| Text-to-speech | TTS-B | 1,000 characters | 0.08 (0.036 to 0.51) | 0.024 (0.011 to 0.15) | 0.026 (0.011 to 0.16) |
+|  | TTS-B | audio minute | 0.072 (0.037 to 0.38) | 0.022 (0.011 to 0.12) | 0.023 (0.012 to 0.12) |
+| Realtime voice, turn-based | RT-A | 1,000 audio output tokens | 0.057 (0.03 to 0.11) | 0.017 (0.0089 to 0.034) | 0.018 (0.0095 to 0.036) |
+|  | RT-B | 1,000 audio output tokens | 0.18 (0.1 to 0.3) | 0.055 (0.031 to 0.092) | 0.059 (0.033 to 0.098) |
+|  | RT-A | conversation minute (fallback) | 0.12 (0.017 to 1.3) | 0.035 (0.0051 to 0.39) | 0.037 (0.0055 to 0.41) |
+|  | RT-B | conversation minute (fallback) | 0.37 (0.059 to 3.5) | 0.11 (0.018 to 1) | 0.12 (0.019 to 1.1) |
+|  | RT-C | conversation minute (fallback) | 1.4 (0.12 to 16) | 0.42 (0.035 to 4.9) | 0.44 (0.038 to 5.3) |
+| Realtime voice, full-duplex | FD-A | active session minute | 0.081 (0.024 to 0.18) | 0.024 (0.0073 to 0.054) | 0.026 (0.0079 to 0.058) |
 | Video | V-A | second at 720p | 24 (4.8 to 77) | 7.1 (1.4 to 23) | 7.6 (1.5 to 25) |
 |  | V-B | second at 720p | 83 (22 to 338) | 25 (6.5 to 102) | 27 (7 to 109) |
 |  | V-B | second at 1080p | 186 (26 to 1452) | 56 (7.8 to 437) | 60 (8.4 to 468) |
@@ -745,7 +750,7 @@ saef modality --model dall-e-3 --unit images --count 100 --region eu-west-1
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.7.0},
+  version      = {v3.8.0},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }

@@ -169,3 +169,18 @@ describe("response shapes of other providers", () => {
     expect(() => usageFromResponse({ type: "message_delta", usage: { output_tokens: 15 } })).toThrow(/final message/);
   });
 });
+
+describe("cached-input weight by workload", () => {
+  const base = { modelClass: "B", region: "eu-west-1", inputTokens: 0, cachedInputTokens: 1e6, outputTokens: 0 };
+  it("defaults to the agentic weight and follows useCase and requests", () => {
+    const d = estimate(base);
+    expect(d.effectiveTokens).toBeCloseTo((1e6 * 0.3 * 400) / 912 / 1.339, 6);
+    expect(estimate({ ...base, useCase: "agentic" }).kgCo2e).toBe(d.kgCo2e);
+    expect(estimate({ ...base, useCase: "inline" }).effectiveTokens).toBeCloseTo((1e6 * 0.03) / 1.339, 6);
+    const chat = estimate({ ...base, useCase: "chat" }).effectiveTokens;
+    expect(chat).toBeCloseTo((1e6 * 0.3 * 282) / 794 / 1.339, 6);
+    expect(estimate({ ...base, outputTokens: 2820, requests: 10 }).effectiveTokens).toBeCloseTo(chat + 2820 / 1.339, 6);
+    expect(d.warnings.some((w) => w.includes("agentic default"))).toBe(true);
+    expect(() => estimate({ ...base, useCase: "poetry" })).toThrow(/useCase/);
+  });
+});
