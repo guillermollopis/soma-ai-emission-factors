@@ -236,7 +236,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 What is read: each model request span carries `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and `gen_ai.usage.cache_read.input_tokens`. Pydantic AI counts cache reads and cache writes inside `input_tokens` on every provider, Anthropic and Bedrock included, and reasoning tokens inside `output_tokens` (`RequestUsage` in `pydantic_ai/usage.py`). Cache reads get the cache credit, and cache writes and reasoning count as ordinary input and output. The agent run span carries the run totals under `gen_ai.aggregated_usage.*`, which the exporter does not read, so no call is counted twice. Keep `use_aggregated_usage_attribute_names` at its default for that reason.
@@ -274,7 +274,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 What is read: `input_tokens`, `output_tokens` and `input_tokens_details.cached_tokens` from the span's usage. The SDK copies the Responses API usage as it comes and maps Chat Completions `prompt_tokens` and `completion_tokens` to the same names (`agents/models/openai_responses.py`, `agents/models/openai_chatcompletions.py`), so `input_tokens` includes the cached tokens, which get the cache credit, and `output_tokens` includes reasoning tokens. For Responses API models the model is the served model id, for example `gpt-4o-2024-08-06`, and for Chat Completions and LiteLLM models it is the configured model name. The SDK attaches the response to its span only while `trace_include_sensitive_data` is on (the default), so with it off, Responses API calls have no model, are not estimated, and are counted in `totals()["skipped_calls"]`. Chat Completions and LiteLLM models keep the model on their span either way. `RunHooks.on_llm_end` is no way around this: it receives the `ModelResponse` without a model name, and the agent it receives does not show a model set with `RunConfig(model=...)`. Nothing is counted while tracing is disabled. Each model call has its own span, so calls that ask for a tool, hand off to another agent, run inside a nested agent or stream are each counted once. If you run agents through `LitellmModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
@@ -306,7 +306,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 What is read: DSPy reports usage in the OpenAI shape, `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens`. From DSPy 3.5, `prompt_tokens` includes cache reads and cache writes and `completion_tokens` includes reasoning, on every provider (`usage_dict` in `dspy/clients/call_result.py`). The model is the LM's model string, for example `openai/gpt-4o`. DSPy sends some models through LiteLLM, so if you also register the LiteLLM callback above, use only one of the two.
@@ -361,7 +361,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-2.894e-05 kg CO2e, 4.433e-05 high case
+3.068e-05 kg CO2e, 4.717e-05 high case
 ```
 
 What is read: the event's `model` and `usage`, normalized with `UsageMetrics.from_provider_dict` (`crewai/types/usage_metrics.py`), the function CrewAI uses for its own token totals. It puts cache reads and cache writes inside `prompt_tokens` on every provider, adding them back for Anthropic and Bedrock, which report them beside the input count. `completion_tokens` includes reasoning, Gemini thinking included. `cached_prompt_tokens` (cache reads) get the cache credit. CrewAI's own OpenTelemetry span handler reads only `prompt_tokens` or `input_tokens` (`crewai/telemetry/tracing/handlers.py`), so its spans for Gemini and Bedrock calls carry no input count, which is why saef reads the event instead. When CrewAI runs a tool itself inside `LLM.call`, which it does when it is given `available_functions` (agent reasoning does this), it emits that call's completed event without usage, so that call is not counted, although CrewAI's own `usage_metrics` count it. Tool-call events without usage and streaming chunk events are not counted. If CrewAI sends a model through LiteLLM and you also register the LiteLLM callback above, use only one of the two.
