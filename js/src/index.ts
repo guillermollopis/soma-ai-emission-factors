@@ -244,7 +244,7 @@ export interface ResponseOptions {
   model?: string;
 }
 
-/** Estimate for one response object (or the same shape as a plain object), see usageFromResponse. */
+/** Estimate for one response object (or the same shape as a plain object), see usageFromResponse. One response is one model call, so the cached-input weight uses its own output tokens (requests: 1). */
 export function estimateFromResponse(resp: unknown, opts: ResponseOptions = {}): Estimate {
   const u = usageFromResponse(resp);
   const model = opts.model || u.model;
@@ -256,6 +256,7 @@ export function estimateFromResponse(resp: unknown, opts: ResponseOptions = {}):
     inputTokens: u.inputTokens,
     cachedInputTokens: u.cachedInputTokens,
     outputTokens: u.outputTokens,
+    requests: 1,
   });
 }
 
@@ -271,6 +272,8 @@ export interface TrackerCall {
   cachedInputTokens?: number;
   region?: string | null;
   provider?: string | null;
+  /** Model calls the counts cover; sets O = outputTokens / requests for the cached-input weight. Leave it out when the counts may sum several calls and the number is unknown: the default agentic weight then applies. */
+  requests?: number | null;
 }
 
 export interface TrackerTotals {
@@ -322,6 +325,7 @@ export class Tracker {
       inputTokens: c.inputTokens,
       outputTokens: c.outputTokens,
       cachedInputTokens: c.cachedInputTokens ?? 0,
+      requests: c.requests,
     };
     try {
       return estimate({ ...base, region: c.region || this.region });
@@ -364,7 +368,7 @@ export class Tracker {
     return e;
   }
 
-  /** Same as add(), reading the usage from a response object, see usageFromResponse. */
+  /** Same as add(), reading the usage from a response object, see usageFromResponse. One response is one call (requests: 1). */
   addResponse(resp: unknown, opts: ResponseOptions = {}): Estimate | null {
     const u = usageFromResponse(resp);
     const model = opts.model || u.model;
@@ -376,6 +380,7 @@ export class Tracker {
       outputTokens: u.outputTokens,
       region: opts.region,
       provider: opts.provider,
+      requests: 1,
     });
   }
 

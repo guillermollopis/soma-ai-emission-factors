@@ -58,6 +58,7 @@ export function readUsage(usage: unknown): { inputTokens: number; cachedInputTok
 
 /**
  * Vercel AI SDK language model middleware that estimates the carbon, energy and water of each call.
+ * Each call is one request, so cached input is weighted with O = the call's own output tokens (requests: 1).
  *
  * ```ts
  * const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: saefMiddleware({ region: "eu-west-1" }) });
@@ -80,6 +81,7 @@ export function saefMiddleware(options: SaefMiddlewareOptions = {}): LanguageMod
           outputTokens: u.outputTokens,
           region: options.region,
           provider: options.cloudProvider,
+          requests: 1,
         });
         if (!e) throw new SaefError("model out of scope or region unknown, call skipped");
       } else {
@@ -90,6 +92,7 @@ export function saefMiddleware(options: SaefMiddlewareOptions = {}): LanguageMod
           outputTokens: u.outputTokens,
           region: options.region || defaultRegion(),
           provider: options.cloudProvider,
+          requests: 1,
         });
       }
       options.onEstimate?.(e, base);

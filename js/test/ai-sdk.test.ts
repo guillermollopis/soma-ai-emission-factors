@@ -8,7 +8,7 @@ const usageV4 = {
   inputTokens: { total: 2000, noCache: 200, cacheRead: 1800, cacheWrite: 0 },
   outputTokens: { total: 150, text: 150, reasoning: undefined },
 };
-const expected = estimate({ model: "claude-sonnet-4-5", inputTokens: 200, cachedInputTokens: 1800, outputTokens: 150, region: "eu-west-1" });
+const expected = estimate({ model: "claude-sonnet-4-5", inputTokens: 200, cachedInputTokens: 1800, outputTokens: 150, region: "eu-west-1", requests: 1 });
 
 const mock = (modelId = "claude-sonnet-4-5"): LanguageModelV4 => ({
   specificationVersion: "v4",
@@ -82,6 +82,32 @@ describe("saefMiddleware", () => {
     const res = await model.doGenerate(params);
     expect(res.content).toHaveLength(1);
     expect(errors).toHaveLength(1);
+  });
+
+  it("weights cached input with the call's own output tokens, and leaves uncached calls unchanged", async () => {
+    const mk = (cacheRead: number) => {
+      const m = mock();
+      m.doGenerate = async () => ({
+        content: [{ type: "text", text: "hi" }],
+        finishReason: { unified: "stop", raw: "end_turn" },
+        usage: { inputTokens: { total: 1000, noCache: 1000 - cacheRead, cacheRead, cacheWrite: 0 }, outputTokens: { total: 2000, text: 2000, reasoning: undefined } },
+        warnings: [],
+      });
+      return m;
+    };
+    const run = async (cacheRead: number, withTracker: boolean) => {
+      let kg = NaN;
+      const opts = { region: "eu-west-1", onEstimate: (e: { kgCo2e: number }) => (kg = e.kgCo2e), ...(withTracker ? { tracker: new Tracker({ region: "eu-west-1" }) } : {}) };
+      await wrapLanguageModel({ model: mk(cacheRead), middleware: saefMiddleware(opts) }).doGenerate(params);
+      return kg;
+    };
+    const base = { model: "claude-sonnet-4-5", region: "eu-west-1", outputTokens: 2000 };
+    const one = estimate({ ...base, inputTokens: 600, cachedInputTokens: 400, requests: 1 }).kgCo2e;
+    const dflt = estimate({ ...base, inputTokens: 600, cachedInputTokens: 400 }).kgCo2e;
+    expect(one).not.toBe(dflt);
+    expect(await run(400, false)).toBe(one);
+    expect(await run(400, true)).toBe(one);
+    expect(await run(0, false)).toBe(estimate({ ...base, inputTokens: 1000 }).kgCo2e);
   });
 
   it("defaults to the global average when no region is given", async () => {
