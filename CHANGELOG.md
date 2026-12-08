@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The integrations now pass `requests=1` where one record is one model call, so cached input is weighted with that call's own output tokens instead of the agentic default (O = 400). Affected: `estimate_from_response`, the LiteLLM logger, the LangChain callback handler (requests = the prompts in the result, normally 1) and `SaefMiddleware`, the LlamaIndex event handler, the Haystack `SaefTracker`, the OpenTelemetry span exporter, `SaefLangfuse.score_response` and `SaefLangfuse.score` with an `observation_id`, and `SaefHelicone.record` (default `requests=1`). `Tracker.record`, `SaefLangfuse.score` and `SaefHelicone.record` take `requests`; a Langfuse trace-level or current-span score keeps the default weight unless you pass it, and `requests=None` on Helicone restores the default for an aggregated row.
+- Estimates with cached input from these paths change: a long output raises the cached weight toward W_in = 0.30, a short one lowers it to the floor 0.03. Estimates with no cached input are unchanged, and `estimate` itself and its defaults are unchanged.
+- JavaScript package: `estimateFromResponse`, `Tracker.addResponse` and `saefMiddleware` pass `requests: 1`; `TrackerCall` takes `requests`. The parity fixture is regenerated.
+
 ## 3.14.0 (dataset SAEF v3.8.0, 2026-12-05, DOI 10.5281/zenodo.24873588)
 
 - Method release. The cached-input weight depends on the workload: W_cache = W_in x r(O), r(O) = max(0.10, O / (512 + O)), with O the output tokens per request. `estimate` takes `use_case` (`chat`, `document`, `inline`, `agentic`), `requests` (O = output tokens / requests) or `output_tokens_per_request`. With none of them the agentic weight applies (O = 400, W_cache 0.1316, up from the flat 0.05 of earlier versions). It is derived from the physics of a cache read, pending a direct test (paper 2 extension H3). The cached-input warning now states the weight and how O was chosen. New file `cache_weight_by_workload.csv`; `token_basis_constants.csv` gains `cache_k` and `cache_ratio_floor`.
