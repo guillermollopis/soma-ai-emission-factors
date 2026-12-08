@@ -27,7 +27,7 @@ from .openai import usage_from_response
 @component
 class SaefTracker:
     """Pass-through component. Takes the replies of a ChatGenerator, or the replies and meta of a text Generator,
-    and outputs the replies unchanged plus one SAEF estimate dict per reply that has a model name and token usage.
+    and outputs the replies unchanged plus one SAEF estimate dict per model call that has a model name and token usage (n > 1 gives several replies and one dict).
     Each reply is one model call, so cached input is weighted with O = its own output tokens (requests=1).
 
     region defaults to env SAEF_REGION, then 'global-average'. Usage is read from meta["usage"], either OpenAI style
