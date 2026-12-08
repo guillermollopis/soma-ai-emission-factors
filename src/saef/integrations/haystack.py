@@ -32,7 +32,9 @@ class SaefTracker:
 
     region defaults to env SAEF_REGION, then 'global-average'. Usage is read from meta["usage"], either OpenAI style
     (prompt_tokens, completion_tokens) or Anthropic style (input_tokens, output_tokens), and the model from
-    meta["model"]. Replies without a model name or without token usage are not counted."""
+    meta["model"]. Replies without a model name or without token usage are not counted. With n > 1 OpenAI-style
+    generators put the whole call's usage on every reply, so replies with the same model and usage and different
+    meta["index"] are one call and are counted once."""
 
     def __init__(self, region: Optional[str] = None, log_path: Optional[str] = None):
         self._tracker = Tracker(region=region, log_path=log_path)
@@ -46,12 +48,28 @@ class SaefTracker:
     @component.output_types(replies=List[Union[ChatMessage, str]], saef=List[Dict[str, Any]])
     def run(self, replies: List[Union[ChatMessage, str]], meta: Optional[List[Dict[str, Any]]] = None):
         records = []
+        calls = []
         for i, reply in enumerate(replies):
             m = reply.meta if isinstance(reply, ChatMessage) else (meta[i] if meta and i < len(meta) else None)
-            rec = self._record(m or {})
+            m = m or {}
+            if self._is_extra_choice(calls, m):
+                continue
+            rec = self._record(m)
             if rec is not None:
                 records.append(rec)
         return {"replies": replies, "saef": records}
+
+    @staticmethod
+    def _is_extra_choice(calls, meta):
+        index = meta.get("index")
+        if not meta.get("usage") or not isinstance(index, int):
+            return False
+        for model, usage, seen in calls:
+            if model == meta.get("model") and usage == meta["usage"] and index not in seen:
+                seen.add(index)
+                return True
+        calls.append((meta.get("model"), meta["usage"], {index}))
+        return False
 
     def _record(self, meta):
         model = meta.get("model")

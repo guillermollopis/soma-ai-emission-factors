@@ -1227,3 +1227,56 @@ def test_helicone_request_is_one_call_and_aggregate_can_opt_out():
     many = direct(**_KW, input_tokens=1800, cached_input_tokens=1200, output_tokens=6000, requests=3)
     assert hc.record("r4", "gpt-4o", 1800, 6000, 1200, requests=3)["kg_co2e"] == many.kg_co2e
     assert hc.record("r5", "gpt-4o", 1000, 2000)["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def _openai_n3_completion(n=3):
+    from openai.types.chat import ChatCompletion
+
+    return ChatCompletion.model_validate({
+        "id": "c1", "object": "chat.completion", "created": 1, "model": "gpt-4o-mini",
+        "usage": {"prompt_tokens": 100, "completion_tokens": 300, "total_tokens": 400},
+        "choices": [{"index": i, "finish_reason": "stop", "message": {"role": "assistant", "content": f"a{i}"}}
+                    for i in range(n)]})
+
+
+def test_haystack_n_choices_count_the_call_once():
+    pytest.importorskip("haystack")
+    from haystack.components.generators.chat.openai import _convert_chat_completion_to_chat_message as conv
+    from saef.integrations.haystack import SaefTracker
+
+    def run(*completions):
+        t = SaefTracker(region="eu-west-1")
+        t.run(replies=[conv(c, ch) for c in completions for ch in c.choices])
+        return t.totals()
+
+    one = direct(model="gpt-4o-mini", region="eu-west-1", input_tokens=100, output_tokens=300, requests=1)
+    n3 = run(_openai_n3_completion())
+    assert (n3["calls"], n3["input_tokens"], n3["output_tokens"]) == (1, 100, 300)
+    assert n3["kg_co2e"] == one.kg_co2e
+    assert run(_openai_n3_completion(1))["kg_co2e"] == one.kg_co2e
+    two_calls = run(_openai_n3_completion(), _openai_n3_completion())
+    assert (two_calls["calls"], two_calls["output_tokens"]) == (2, 600)
+    two_single = run(_openai_n3_completion(1), _openai_n3_completion(1))
+    assert (two_single["calls"], two_single["output_tokens"]) == (2, 600)
+
+
+def test_langchain_n_choices_count_the_call_once():
+    pytest.importorskip("langchain_openai")
+    from langchain_core.outputs import LLMResult
+    from langchain_openai import ChatOpenAI
+    from saef.integrations.langchain import SaefCallbackHandler
+
+    def run(n, prompts=1):
+        res = ChatOpenAI(model="gpt-4o-mini", api_key="x")._create_chat_result(_openai_n3_completion(n))
+        h = SaefCallbackHandler(region="eu-west-1")
+        rid = uuid.uuid4()
+        h.on_chat_model_start({}, [[]], run_id=rid, invocation_params={"model": "gpt-4o-mini"})
+        h.on_llm_end(LLMResult(generations=[list(res.generations)] * prompts, llm_output=res.llm_output), run_id=rid)
+        return h.totals()
+
+    one = direct(model="gpt-4o-mini", region="eu-west-1", input_tokens=100, output_tokens=300, requests=1)
+    n3 = run(3)
+    assert (n3["input_tokens"], n3["output_tokens"]) == (100, 300)
+    assert n3["kg_co2e"] == one.kg_co2e == run(1)["kg_co2e"]
+    two_prompts = run(3, prompts=2)
+    assert (two_prompts["input_tokens"], two_prompts["output_tokens"]) == (200, 600)

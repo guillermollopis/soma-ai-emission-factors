@@ -26,14 +26,20 @@ def _num(v):
 
 
 def _usage(response):
-    """(uncached_input, cached_input, output) from usage_metadata on the messages, else llm_output['token_usage']."""
+    """(uncached_input, cached_input, output) from usage_metadata on the messages, else llm_output['token_usage'].
+    ChatOpenAI puts the whole call's usage on every generation when n > 1, so equal usage within one prompt's
+    generations is counted once."""
     inp = cached = out = 0
     found = False
     for gens in response.generations:
+        seen = []
         for g in gens:
             um = getattr(getattr(g, "message", None), "usage_metadata", None)
             if um:
                 found = True
+                if um in seen:
+                    continue
+                seen.append(um)
                 c = _num((um.get("input_token_details") or {}).get("cache_read"))
                 inp += _num(um.get("input_tokens")) - c
                 cached += c
