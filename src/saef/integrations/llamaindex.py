@@ -53,7 +53,8 @@ def _usage(response):
 class SaefEventHandler(BaseEventHandler):
     """region defaults to env SAEF_REGION, then 'global-average'. The model name is read from the raw provider
     response, then from the model recorded by the matching LLM start event. Calls without a model name or without
-    token usage are not counted. Streaming calls are counted only if the last chunk carries usage."""
+    token usage are not counted. Streaming calls are counted only if the last chunk carries usage.
+    One event is one model call, so cached input is weighted with O = that call's own output tokens (requests=1)."""
 
     _tracker: Tracker = PrivateAttr()
     _models: dict = PrivateAttr(default_factory=dict)
@@ -91,4 +92,4 @@ class SaefEventHandler(BaseEventHandler):
         model = model or started
         if not model or inp + cached + out <= 0:
             return
-        self._tracker.record(model, inp, out, cached, extra={"span_id": event.span_id})
+        self._tracker.record(model, inp, out, cached, requests=1, extra={"span_id": event.span_id})

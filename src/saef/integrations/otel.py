@@ -157,7 +157,9 @@ class SaefSpanExporter(SpanExporter):
     not estimated again. If your instrumentations write usage on both a parent and a child span, both are counted.
 
     input_includes_cache(span) says whether a span's input token count includes cached tokens. The default follows the
-    semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache."""
+    semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache.
+
+    Each span is one model call, so cached input is weighted with O = that span's own output tokens (requests=1)."""
 
     def __init__(self, exporter, region=None, log_path=None, input_includes_cache=input_includes_cache):
         self._exporter = exporter
@@ -182,7 +184,7 @@ class SaefSpanExporter(SpanExporter):
         region = region if isinstance(region, str) and region else None
         ctx = span.context
         rec = self._tracker.record(
-            model, inp, out, cached, region=region, provider=_cloud_provider(attrs) if region else None,
+            model, inp, out, cached, region=region, provider=_cloud_provider(attrs) if region else None, requests=1,
             extra={"trace_id": format(ctx.trace_id, "032x"), "span_id": format(ctx.span_id, "016x")} if ctx else None,
         )
         if rec is None:

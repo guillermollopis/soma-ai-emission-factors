@@ -61,7 +61,8 @@ def _model_from_start(serialized, kwargs):
 class SaefCallbackHandler(BaseCallbackHandler):
     """region defaults to env SAEF_REGION, then 'global-average'. The model name is read from the run's invocation
     parameters, then from llm_output['model_name'] or the message's response_metadata. Calls without a model name or
-    without token usage are not counted."""
+    without token usage are not counted. Cached input is weighted with O = the output tokens per prompt of the call
+    (requests = the number of prompts in the result, normally 1)."""
 
     def __init__(self, region=None, log_path=None):
         self._tracker = Tracker(region=region, log_path=log_path)
@@ -97,7 +98,7 @@ class SaefCallbackHandler(BaseCallbackHandler):
         inp, cached, out = _usage(response)
         if inp + cached + out <= 0:
             return
-        self._tracker.record(model, inp, out, cached, extra={"run_id": str(run_id)})
+        self._tracker.record(model, inp, out, cached, requests=max(len(response.generations), 1), extra={"run_id": str(run_id)})
 
 
 try:
@@ -142,7 +143,8 @@ else:
 
         region defaults to env SAEF_REGION, then 'global-average'. The model name comes from the response metadata, then
         from the request's chat model. Calls without a model name or without usage_metadata are not counted. With
-        attach=True the estimate is also written to AIMessage.response_metadata["saef"]."""
+        attach=True the estimate is also written to AIMessage.response_metadata["saef"].
+        Each call is one request, so cached input is weighted with O = its own output tokens (requests=1)."""
 
         def __init__(self, region=None, log_path=None, attach=False):
             super().__init__()
@@ -170,7 +172,7 @@ else:
             out = _num(um.get("output_tokens"))
             if inp + c + out <= 0:
                 return
-            rec = self._tracker.record(model, inp, out, c, extra={"message_id": msg.id})
+            rec = self._tracker.record(model, inp, out, c, requests=1, extra={"message_id": msg.id})
             if rec and self.attach:
                 msg.response_metadata["saef"] = rec
 

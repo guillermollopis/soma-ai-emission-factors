@@ -17,7 +17,7 @@ def test_openai_chat_with_cache():
     resp = NS(model="gpt-4o", usage=NS(prompt_tokens=1000, completion_tokens=200, prompt_tokens_details=NS(cached_tokens=400)))
     assert usage_from_response(resp) == ("gpt-4o", 600, 400, 200)
     e = estimate_from_response(resp, region="eu-west-1")
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200, requests=1)
     assert e.kg_co2e == d.kg_co2e and e.region_id == "eu-west-1"
 
 
@@ -64,7 +64,7 @@ def test_gemini_rest_dict():
     https://aistudio.google.com/api-reference/generate-content (UsageMetadata)"""
     assert usage_from_response(GEMINI_REST) == ("gemini-2.5-flash", 450, 600, 500)
     e = estimate_from_response(GEMINI_REST, region="eu-west-1")
-    d = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=450, cached_input_tokens=600, output_tokens=500)
+    d = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=450, cached_input_tokens=600, output_tokens=500, requests=1)
     assert e.kg_co2e == d.kg_co2e
     no_cache = {"modelVersion": "gemini-2.0-flash-001", "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 3}}
     assert usage_from_response(no_cache) == ("gemini-2.0-flash-001", 8, 0, 3)
@@ -104,7 +104,7 @@ def test_bedrock_converse_dict_needs_model():
         estimate_from_response(BEDROCK)
     model = "anthropic.claude-sonnet-4-5-20250929-v1:0"
     e = estimate_from_response(BEDROCK, model=model, region="eu-west-1")
-    d = direct(model=model, region="eu-west-1", input_tokens=300, cached_input_tokens=800, output_tokens=40)
+    d = direct(model=model, region="eu-west-1", input_tokens=300, cached_input_tokens=800, output_tokens=40, requests=1)
     assert e.kg_co2e == d.kg_co2e
     assert usage_from_response({"usage": {"inputTokens": 7, "outputTokens": 2, "totalTokens": 9}}) == (None, 7, 0, 2)
 
@@ -337,7 +337,7 @@ def test_litellm_logger(tmp_path):
               _hidden_params={})
     kw = {"model": "gpt-4o", "litellm_params": {"custom_llm_provider": "openai"}, "litellm_call_id": "abc"}
     lg.log_success_event(kw, resp, None, None)
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200, requests=1)
     assert lg.totals()["kg_co2e"] == d.kg_co2e
     assert resp._hidden_params["saef"]["kg_co2e"] == d.kg_co2e
     assert json.loads(log.read_text())["call_id"] == "abc"
@@ -409,7 +409,7 @@ def test_langchain_usage_metadata_with_cache():
     res = _langchain_result(msg={"usage_metadata": {
         "input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200, "input_token_details": {"cache_read": 400}}})
     h.on_llm_end(res, run_id=rid)
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200, requests=1)
     assert h.totals()["kg_co2e"] == d.kg_co2e
     assert h.totals()["calls"] == 1
 
@@ -462,7 +462,7 @@ def test_langchain_middleware_agent_run_attaches_and_totals(tmp_path):
     log = tmp_path / "mw.jsonl"
     mw = SaefMiddleware(region="eu-west-1", attach=True, log_path=str(log))
     out = create_agent(llm, tools=[], middleware=[mw]).invoke({"messages": [("user", "Hello")]})
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300, requests=1)
     t = mw.totals()
     assert t["calls"] == 1 and t["kg_co2e"] == d.kg_co2e
     assert out["messages"][-1].response_metadata["saef"]["kg_co2e"] == d.kg_co2e
@@ -521,7 +521,7 @@ def test_llamaindex_chat_end_raw_usage_with_cache():
     h = SaefEventHandler(region="eu-west-1")
     raw = {"model": "gpt-4o", "usage": {"prompt_tokens": 1000, "completion_tokens": 200, "prompt_tokens_details": {"cached_tokens": 400}}}
     h.handle(_li_chat_end(raw=raw))
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200, requests=1)
     t = h.totals()
     assert t["calls"] == 1 and t["kg_co2e"] == d.kg_co2e and t["kg_co2e_high_case"] == d.kg_co2e_high_case
 
@@ -607,7 +607,7 @@ def test_haystack_chat_replies_openai_and_anthropic_meta():
         "model": "claude-3-5-sonnet-20241022", "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 50}})
     out = t.run(replies=[openai_reply, anthropic_reply])
     assert out["replies"] == [openai_reply, anthropic_reply] and len(out["saef"]) == 2
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=600, cached_input_tokens=400, output_tokens=200, requests=1)
     assert out["saef"][0]["kg_co2e"] == d.kg_co2e
     tot = t.totals()
     assert tot["calls"] == 2 and tot["cached_input_tokens"] == 450
@@ -700,7 +700,7 @@ def test_otel_exporter_enriches_current_semconv_span(tmp_path):
             pass
     tool, chat = mem.get_finished_spans()
     assert not any(k.startswith("saef.") for k in tool.attributes)
-    d = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    d = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300, requests=1)
     a = chat.attributes
     assert a["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
     assert a["saef.co2e_g_high"] == pytest.approx(d.kg_co2e_high_case * 1000)
@@ -741,7 +741,7 @@ def test_otel_exporter_legacy_names_span_region_and_skips():
         with tracer.start_as_current_span(name, attributes=attrs):
             pass
     legacy, bedrock, unknown, *rest = mem.get_finished_spans()
-    d = direct(model="claude-sonnet-4-5", region="global-average", input_tokens=60, cached_input_tokens=40, output_tokens=50)
+    d = direct(model="claude-sonnet-4-5", region="global-average", input_tokens=60, cached_input_tokens=40, output_tokens=50, requests=1)
     assert legacy.attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
     assert legacy.attributes["saef.region"] == "global-average"
     assert bedrock.attributes["saef.region"] == "eu-north-1"
@@ -1049,5 +1049,164 @@ def test_otel_exporter_reads_real_openinference_openai_attributes():
     tracer, exp, mem = _otel({"region": "eu-west-1"})
     with tracer.start_as_current_span("ChatCompletion", attributes=attrs):
         pass
-    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    d = direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300, requests=1)
     assert mem.get_finished_spans()[0].attributes["saef.co2e_g"] == pytest.approx(d.kg_co2e * 1000)
+
+
+_KW = dict(model="gpt-4o", region="eu-west-1")
+_LONG = dict(input_tokens=600, cached_input_tokens=400, output_tokens=2000)
+_ONE = direct(requests=1, **_KW, **_LONG)
+_DEFAULT = direct(**_KW, **_LONG)
+_NO_CACHE_DEFAULT = direct(**_KW, input_tokens=1000, output_tokens=2000)
+_OPENAI_LONG = {"model": "gpt-4o", "usage": {"prompt_tokens": 1000, "completion_tokens": 2000, "prompt_tokens_details": {"cached_tokens": 400}}}
+_OPENAI_NO_CACHE = {"model": "gpt-4o", "usage": {"prompt_tokens": 1000, "completion_tokens": 2000}}
+
+
+def test_single_call_weight_differs_from_default():
+    assert _ONE.kg_co2e > _DEFAULT.kg_co2e
+
+
+def test_tracker_record_requests():
+    t = Tracker(region="eu-west-1")
+    assert t.record("gpt-4o", 600, 2000, 400, requests=1)["kg_co2e"] == _ONE.kg_co2e
+    assert t.record("gpt-4o", 600, 2000, 400)["kg_co2e"] == _DEFAULT.kg_co2e
+    assert t.record("gpt-4o", 1000, 2000, 0, requests=1)["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_openai_response_is_one_request():
+    e = estimate_from_response(_OPENAI_LONG, region="eu-west-1")
+    assert e.to_dict() == _ONE.to_dict() and e.kg_co2e != _DEFAULT.kg_co2e
+    assert estimate_from_response(_OPENAI_NO_CACHE, region="eu-west-1").to_dict() == _NO_CACHE_DEFAULT.to_dict()
+
+
+def test_litellm_call_is_one_request():
+    pytest.importorskip("litellm")
+    from saef.integrations.litellm import SaefLogger
+
+    def run(raw):
+        lg = SaefLogger(region="eu-west-1")
+        resp = NS(model="gpt-4o", usage=NS(**{k: NS(**v) if isinstance(v, dict) else v for k, v in raw["usage"].items()}), _hidden_params={})
+        lg.log_success_event({"model": "gpt-4o", "litellm_params": {"custom_llm_provider": "openai"}}, resp, None, None)
+        return lg.totals()["kg_co2e"]
+
+    assert run(_OPENAI_LONG) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run(_OPENAI_NO_CACHE) == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_litellm_standard_payload_fallback_is_one_request():
+    pytest.importorskip("litellm")
+    from saef.integrations.litellm import SaefLogger
+
+    lg = SaefLogger(region="eu-west-1")
+    kw = {"model": "gpt-4o", "litellm_params": {"custom_llm_provider": "openai"},
+          "standard_logging_object": {"prompt_tokens": 1000, "completion_tokens": 2000}}
+    lg.log_success_event(kw, NS(), None, None)
+    assert lg.totals()["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def _lc_usage(inp, out, cache):
+    return {"input_tokens": inp, "output_tokens": out, "total_tokens": inp + out, "input_token_details": {"cache_read": cache}}
+
+
+def test_langchain_callback_is_one_request_per_prompt():
+    pytest.importorskip("langchain_core")
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from saef.integrations.langchain import SaefCallbackHandler
+
+    def run(usages):
+        h = SaefCallbackHandler(region="eu-west-1")
+        rid = uuid.uuid4()
+        h.on_chat_model_start({}, [[]], run_id=rid, invocation_params={"model": "gpt-4o"})
+        gens = [[ChatGeneration(message=AIMessage(content="hi", usage_metadata=u))] for u in usages]
+        h.on_llm_end(LLMResult(generations=gens), run_id=rid)
+        return h.totals()["kg_co2e"]
+
+    assert run([_lc_usage(1000, 2000, 400)]) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run([_lc_usage(1000, 2000, 0)]) == _NO_CACHE_DEFAULT.kg_co2e
+    two = direct(**_KW, input_tokens=1200, cached_input_tokens=800, output_tokens=4000, requests=2)
+    assert run([_lc_usage(1000, 2000, 400)] * 2) == two.kg_co2e
+
+
+def test_langchain_middleware_is_one_request():
+    pytest.importorskip("langchain.agents")
+    from saef.integrations.langchain import SaefMiddleware
+
+    def run(cache):
+        create_agent, llm = _fake_agent_parts([_lc_usage(1000, 2000, cache)])
+        mw = SaefMiddleware(region="eu-west-1")
+        create_agent(llm, tools=[], middleware=[mw]).invoke({"messages": [("user", "Hello")]})
+        return mw.totals()["kg_co2e"]
+
+    assert run(400) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run(0) == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_llamaindex_call_is_one_request():
+    pytest.importorskip("llama_index.core")
+    from saef.integrations.llamaindex import SaefEventHandler
+
+    def run(raw):
+        h = SaefEventHandler(region="eu-west-1")
+        h.handle(_li_chat_end(raw=raw))
+        return h.totals()["kg_co2e"]
+
+    assert run(_OPENAI_LONG) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run(_OPENAI_NO_CACHE) == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_haystack_reply_is_one_request():
+    pytest.importorskip("haystack")
+    from haystack.dataclasses import ChatMessage
+    from saef.integrations.haystack import SaefTracker
+
+    def run(raw):
+        t = SaefTracker(region="eu-west-1")
+        t.run(replies=[ChatMessage.from_assistant("hi", meta=dict(raw))])
+        return t.totals()["kg_co2e"]
+
+    assert run(_OPENAI_LONG) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run(_OPENAI_NO_CACHE) == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_otel_span_is_one_request():
+    def run(cache):
+        tracer, exp, mem = _otel({"region": "eu-west-1"})
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.response.model": "gpt-4o",
+                 "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 2000}
+        if cache:
+            attrs["gen_ai.usage.cache_read.input_tokens"] = cache
+        with tracer.start_as_current_span("chat gpt-4o", attributes=attrs):
+            pass
+        return exp.totals()["kg_co2e"]
+
+    assert run(400) == _ONE.kg_co2e != _DEFAULT.kg_co2e
+    assert run(0) == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_langfuse_generation_is_one_request_and_trace_keeps_default():
+    from saef.integrations.langfuse import SaefLangfuse
+
+    lf = SaefLangfuse(client=FakeLangfuse(), region="eu-west-1")
+    assert lf.score("gpt-4o", 600, 2000, 400, trace_id="t", observation_id="o")["kg_co2e"] == _ONE.kg_co2e
+    assert lf.score("gpt-4o", 600, 2000, 400, trace_id="t")["kg_co2e"] == _DEFAULT.kg_co2e
+    assert lf.score("gpt-4o", 600, 2000, 400)["kg_co2e"] == _DEFAULT.kg_co2e
+    assert lf.score("gpt-4o", 600, 2000, 400, trace_id="t", requests=1)["kg_co2e"] == _ONE.kg_co2e
+    many = direct(**_KW, input_tokens=1800, cached_input_tokens=1200, output_tokens=6000, requests=3)
+    assert lf.score("gpt-4o", 1800, 6000, 1200, trace_id="t", observation_id="o", requests=3)["kg_co2e"] == many.kg_co2e
+    assert lf.score_response(_OPENAI_LONG, trace_id="t")["kg_co2e"] == _ONE.kg_co2e
+    assert lf.score_response(_OPENAI_LONG)["kg_co2e"] == _ONE.kg_co2e
+    assert lf.score("gpt-4o", 1000, 2000, 0, trace_id="t")["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e
+    assert lf.score("gpt-4o", 1000, 2000, 0, trace_id="t", observation_id="o")["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e
+
+
+def test_helicone_request_is_one_call_and_aggregate_can_opt_out():
+    from saef.integrations.helicone import SaefHelicone
+
+    hc = SaefHelicone(api_key="k", region="eu-west-1", send=lambda *a: None)
+    assert hc.record("r1", "gpt-4o", 600, 2000, 400)["kg_co2e"] == _ONE.kg_co2e
+    assert hc.record_response(_OPENAI_LONG, "r2")["kg_co2e"] == _ONE.kg_co2e
+    assert hc.record("r3", "gpt-4o", 600, 2000, 400, requests=None)["kg_co2e"] == _DEFAULT.kg_co2e
+    many = direct(**_KW, input_tokens=1800, cached_input_tokens=1200, output_tokens=6000, requests=3)
+    assert hc.record("r4", "gpt-4o", 1800, 6000, 1200, requests=3)["kg_co2e"] == many.kg_co2e
+    assert hc.record("r5", "gpt-4o", 1000, 2000)["kg_co2e"] == _NO_CACHE_DEFAULT.kg_co2e

@@ -32,6 +32,7 @@ class SaefLogger(CustomLogger):
     """region defaults to env SAEF_REGION, then 'global-average'. For Bedrock, SageMaker and Vertex AI the call's own
     region is used when LiteLLM exposes it. region_map, for example {"azure": "swedencentral"}, overrides the
     default per LiteLLM provider. The estimate is attached to response._hidden_params["saef"].
+    Each logged call is one model call, so cached input is weighted with O = its own output tokens (requests=1).
 
     When LiteLLM reports the call's price (kwargs["response_cost"], or response_cost in the standard logging object)
     it is stored next to the estimate as cost and cost_currency ("USD"), and totals() adds cost and g_co2e_per_usd.
@@ -73,7 +74,7 @@ class SaefLogger(CustomLogger):
         if cost is None:
             cost = (kwargs.get("standard_logging_object") or {}).get("response_cost")
         res = self._tracker.record(
-            model, inp, out, cached, region=region, cost=cost,
+            model, inp, out, cached, region=region, cost=cost, requests=1,
             extra={"call_id": kwargs.get("litellm_call_id"), "provider": provider},
         )
         if res is not None:

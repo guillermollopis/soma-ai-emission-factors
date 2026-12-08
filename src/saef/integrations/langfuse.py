@@ -45,12 +45,17 @@ class SaefLangfuse:
         self._tracker.reset()
 
     def score(self, model, input_tokens, output_tokens, cached_input_tokens=0, trace_id=None, observation_id=None,
-              region=None, cost=None):
-        """Estimate one call and attach it. Returns the per-call dict, or None (and no scores) if out of scope."""
+              region=None, cost=None, requests=None):
+        """Estimate one call and attach it. Returns the per-call dict, or None (and no scores) if out of scope.
+
+        requests is the number of model calls the counts cover. With an observation_id it defaults to 1, a generation
+        being one call. For a trace, or the current span, the counts may sum several calls, so without requests the
+        default cached-input weight applies: pass the call count when you have it."""
         if observation_id and not trace_id:
             raise ValueError("observation_id needs trace_id")
         rec = self._tracker.record(
             model, input_tokens, output_tokens, cached_input_tokens, region=region, cost=cost,
+            requests=requests if requests is not None else (1 if observation_id else None),
             extra={"trace_id": trace_id, "observation_id": observation_id},
         )
         if rec is None:
@@ -67,6 +72,7 @@ class SaefLangfuse:
         return rec
 
     def score_response(self, resp, trace_id=None, observation_id=None, region=None, model=None):
-        """Same as score() with the model and token usage read from an OpenAI or Anthropic response object or dict."""
+        """Same as score() with the model and token usage read from an OpenAI or Anthropic response object or dict.
+        One response is one call, so requests is 1."""
         m, inp, cached, out = usage_from_response(resp)
-        return self.score(model or m, inp, out, cached, trace_id=trace_id, observation_id=observation_id, region=region)
+        return self.score(model or m, inp, out, cached, trace_id=trace_id, observation_id=observation_id, region=region, requests=1)
