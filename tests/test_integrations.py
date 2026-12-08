@@ -1184,6 +1184,23 @@ def test_otel_span_is_one_request():
     assert run(0) == _NO_CACHE_DEFAULT.kg_co2e
 
 
+def test_otel_agent_span_keeps_default_weight():
+    def run(extra):
+        tracer, exp, mem = _otel({"region": "eu-west-1"})
+        attrs = {"gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 2000,
+                 "gen_ai.usage.cache_read.input_tokens": 400, **extra}
+        with tracer.start_as_current_span("span", attributes=attrs):
+            pass
+        return exp.totals()["kg_co2e"]
+
+    assert run({"gen_ai.operation.name": "invoke_agent"}) == _DEFAULT.kg_co2e
+    assert run({"gen_ai.operation.name": "some_future_op"}) == _DEFAULT.kg_co2e
+    assert run({"openinference.span.kind": "AGENT"}) == _DEFAULT.kg_co2e
+    assert run({}) == _ONE.kg_co2e
+    assert run({"gen_ai.operation.name": "text_completion"}) == _ONE.kg_co2e
+    assert run({"openinference.span.kind": "LLM"}) == _ONE.kg_co2e
+
+
 def test_langfuse_generation_is_one_request_and_trace_keeps_default():
     from saef.integrations.langfuse import SaefLangfuse
 
