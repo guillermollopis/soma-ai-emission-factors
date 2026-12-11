@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `examples/carbon_per_llm_call/`: six offline scripts that estimate the carbon, energy and water of one LLM call, with a test that runs them.
+
 ## 3.14.0 (dataset SAEF v3.8.0, 2026-12-05, DOI 10.5281/zenodo.24873588)
 
 - Method release. The cached-input weight depends on the workload: W_cache = W_in x r(O), r(O) = max(0.10, O / (512 + O)), with O the output tokens per request. `estimate` takes `use_case` (`chat`, `document`, `inline`, `agentic`), `requests` (O = output tokens / requests) or `output_tokens_per_request`. With none of them the agentic weight applies (O = 400, W_cache 0.1316, up from the flat 0.05 of earlier versions). It is derived from the physics of a cache read, pending a direct test (paper 2 extension H3). The cached-input warning now states the weight and how O was chosen. New file `cache_weight_by_workload.csv`; `token_basis_constants.csv` gains `cache_k` and `cache_ratio_floor`.

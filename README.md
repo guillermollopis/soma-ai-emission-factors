@@ -94,6 +94,30 @@ saef estimate --tokens 1000000 --model gpt-4o-mini --region eu-west-1
 
 The package bundles the twelve CSV files below (all but `term_constants.csv`) and has no dependencies. It is built from this repository with `python scripts/sync_data.py && python -m build`.
 
+## Carbon per LLM call in Python
+
+Estimated carbon, energy and water of one LLM API call, from token counts, a model and a cloud region. No API key needed.
+
+```python
+import saef
+
+e = saef.estimate(model="gpt-4o", input_tokens=1000, output_tokens=300, region="eu-west-1")
+wh = e.terms_kg_co2e["electricity"] / e.grid_kg_co2e_per_kwh * 1000
+print(f"model {e.model} (class {e.model_class}), region {e.region_id}, factors v{e.version}")
+print(f"CO2e   {e.kg_co2e * 1000:.4f} g (high case {e.kg_co2e_high_case * 1000:.4f} g)")
+print(f"energy {wh:.3f} Wh")
+print(f"water  {e.water_ml:.3f} mL")
+```
+
+```text
+model gpt-4o (class B), region eu-west-1, factors v3.8.0
+CO2e   0.0338 g (high case 0.0527 g)
+energy 0.099 Wh
+water  0.147 mL
+```
+
+More runnable scripts (OpenAI and Anthropic responses, the LiteLLM callback, a CSV of calls, region and model comparison) are in [examples/carbon_per_llm_call](examples/carbon_per_llm_call).
+
 ## Integrations
 
 The core package has no dependencies. The integrations below estimate carbon and water for each call from the token usage your framework already reports. The region comes from the `region` argument, then from the `SAEF_REGION` environment variable, then falls back to the global average. All of them keep running totals and can append one JSON line per call with `log_path=`.

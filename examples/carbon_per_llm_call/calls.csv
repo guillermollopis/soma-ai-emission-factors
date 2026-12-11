@@ -1,0 +1,8 @@
+model,region,input_tokens,cached_input_tokens,output_tokens
+gpt-4o,eu-west-1,1200,0,300
+gpt-4o,us-east-1,800,200,150
+gpt-4o-mini,eu-west-1,500,0,120
+gpt-4o-mini,us-east-1,3000,1000,600
+claude-3-5-sonnet-20241022,eu-west-1,2500,500,700
+claude-3-5-sonnet-20241022,us-east-1,400,0,90
+claude-opus-4,us-east-1,1500,0,500
