@@ -40,7 +40,7 @@ for q in ("gpu_wh", "server_wh", "facility_wh", "embodied_g_co2e", "construction
     modality_cols += [f"{q}_{k}" for k in ("central", "low", "high")]
 modality_cols += ["facility_wh_high_case", "embodied_g_co2e_high_case", "construction_g_co2e_high_case"]
 
-version = "3.8.0"
+version = "3.8.3"
 init = (src / "_core.py").read_text(encoding="utf-8")
 assert f'DATASET_VERSION = "{version}"' in init
 

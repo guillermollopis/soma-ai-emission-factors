@@ -39,7 +39,7 @@ print(r.kg_co2e, r.kg_co2e_high_case)             # central and conservative hig
 print(r.water_ml)                                 # mL, or None where the region has no water factor
 for s in r.provenance[:3]:
     print(s["file"], s["line"], s["column"])      # the file, line and column behind each number
-print(len(saef.regions()), saef.__version__, saef.DATASET_VERSION)  # 143 cloud regions, 3.14.0, 3.8.0
+print(len(saef.regions()), saef.__version__, saef.DATASET_VERSION)  # 143 cloud regions, 3.15.0, 3.8.3
 print(saef.citation())
 ```
 
@@ -592,7 +592,7 @@ saef.energy_kwh 8.398e-05
 saef.water_l 1.249e-04
 saef.region eu-west-1
 saef.model_class B
-saef.version 3.8.0
+saef.version 3.8.3
 saef.estimated True
 ```
 
@@ -658,7 +658,7 @@ PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_k
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012489037966570594'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.8.0'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.8.3'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_estimated', 'value': 'true'}
 ```
 
@@ -764,7 +764,7 @@ The factors follow the v3 lifecycle boundary. An estimate has four terms: electr
 
 - Effective tokens are output tokens plus weighted input tokens, divided by a reference-mix normaliser. Pass `tokens` for a billed total, which applies the default input share of 85% and no cache credit. Pass `output_tokens`, `input_tokens` and `cached_input_tokens` when your billing export gives the split. From dataset v3.8.0 the cached-input weight depends on the workload, W_cache = 0.30 x max(0.10, O / (512 + O)) with O the output tokens per request: pass `use_case` (`chat`, `document`, `inline` or `agentic`), or `requests`, or `output_tokens_per_request`. With none of them the conservative agentic weight applies (0.1316). It is derived, pending a direct test. The integrations pass `requests=1` for a single model call (a LiteLLM, LangChain, LlamaIndex or Haystack call, a CrewAI, DSPy, OpenAI Agents SDK, smolagents, AutoGen, Strands Agents or Google ADK model call, an OpenTelemetry chat or completion span, a response object, a Helicone request, a Langfuse generation), so cached input is weighted with that call's own output count. Records that can sum several calls (a Langfuse trace or current span, an OpenTelemetry `invoke_agent` or other non-call span, or counts passed to `Tracker.record`) keep the agentic default unless you pass `requests=`.
 - Never multiply a billed token count by a per-effective-token footprint yourself. Use `estimate`, or the `kg_co2e_per_1m_billed_tokens` value from `factor`.
-- A model maps to class A, B or C through the text rows of 680 identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings. Closed models are class proxies by pricing tier, and the result says so in `warnings`. An unmapped identifier is assigned the conservative class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music and OCR models are out of scope and raise an error.
+- A model maps to class A, B or C through the text rows of 810 identifier patterns, including AWS Bedrock, Azure and Vertex AI spellings. Closed models are class proxies by pricing tier, and the result says so in `warnings`. An unmapped identifier is assigned the conservative class C and flagged. Embeddings, reranking, moderation, images, transcription, speech, voice and video have their own model types, see below. Audio chat, music and OCR models are out of scope and raise an error.
 - `region` can be a cloud region id (143 AWS, Azure and Google Cloud regions), an ISO-3 country code (210 countries and economies), a US eGRID subregion, `eu-27`, or `None` for the global average. A region that matches nothing raises `saef.SaefError` with suggestions.
 - Water covers 18 regions, under two hydropower conventions (`water_ml` and `water_ml_excl_hydro`). Elsewhere `water_ml` is `None`, by design.
 - `kg_co2e_high_case` is a conservative bound. The development line is reported separately and is never added to `kg_co2e`.
@@ -842,7 +842,7 @@ saef modality --model dall-e-3 --unit images --count 100 --region eu-west-1
 
 These figures are modelled estimates built from published benchmarks, grid averages and lifecycle studies. They are not measurements of any provider's infrastructure. The tables carry six significant figures as arithmetic, but the inputs support about two. Report the central value with the high case, and read the methodology before quoting them.
 
-This package bundles the SAEF v3.8.0 tables (text per-token values and the non-text model types) and covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
+This package bundles the SAEF v3.8.3 tables (text per-token values and the non-text model types) and covers the H100 central case. Reserved accelerator-hour factors, the B200 sensitivity and the Tier 2b seat-based estimates in the full deposit are not exposed by this API.
 
 ## Licence
 

@@ -18,14 +18,14 @@ export type { ModalityEstimate, ModalityOptions, ModalityUsage } from "./modalit
 
 export { SaefError, DATASET_VERSION, DATASET_DOI, DATASET_VERSION_DOI, PAPER_DOI };
 
-export const VERSION = "3.14.0";
+export const VERSION = "3.15.0";
 
 const BIBTEX = `@misc{llopis2026somafactors,
   author       = {Llopis-Garcia, Guillermo},
   title        = {{SOMA AI Emission Factors (SAEF)}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {v3.8.0},
+  version      = {v3.8.3},
   doi          = {10.5281/zenodo.20443585},
   url          = {https://doi.org/10.5281/zenodo.20443585}
 }

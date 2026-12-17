@@ -15,7 +15,7 @@ python examples/carbon_per_llm_call/01_from_token_counts.py
 ```
 
 ```text
-model gpt-4o (class B), region eu-west-1, factors v3.8.0
+model gpt-4o (class B), region eu-west-1, factors v3.8.3
 CO2e   0.0338 g (high case 0.0527 g)
 energy 0.099 Wh
 water  0.147 mL
@@ -31,7 +31,7 @@ python examples/carbon_per_llm_call/02_openai_response.py
 
 ```text
 tokens: 1000 uncached input, 200 cached input, 250 output
-model gpt-4o (class B), region us-east-1, factors v3.8.0
+model gpt-4o (class B), region us-east-1, factors v3.8.3
 CO2e   0.0351 g (high case 0.0545 g)
 energy 0.095 Wh
 water  0.230 mL
@@ -48,7 +48,7 @@ python examples/carbon_per_llm_call/03_anthropic_response.py
 
 ```text
 tokens: 600 uncached input (cache writes count here), 3000 cache read, 400 output
-model claude-3-5-sonnet-20241022 (class B), region eu-west-1, factors v3.8.0
+model claude-3-5-sonnet-20241022 (class B), region eu-west-1, factors v3.8.3
 CO2e   0.0605 g (high case 0.0911 g)
 energy 0.161 Wh
 water  0.239 mL
@@ -66,7 +66,7 @@ python examples/carbon_per_llm_call/04_litellm_callback.py
 ```text
 litellm is not installed. To enable the callback: pip install litellm saef
 then: litellm.callbacks = [SaefLogger(region='eu-west-1')] with SaefLogger from saef.integrations.litellm
-model gpt-4o-mini (class A), region eu-west-1, factors v3.8.0
+model gpt-4o-mini (class A), region eu-west-1, factors v3.8.3
 CO2e   0.000376 g (high case 0.000602 g)
 energy 0.0012 Wh
 water  0.0018 mL
@@ -81,7 +81,7 @@ python examples/carbon_per_llm_call/05_batch_of_calls_csv.py
 ```
 
 ```text
-7 calls, factors v3.8.0
+7 calls, factors v3.8.3
 
 model                        calls    g CO2e       Wh  mL water
 claude-3-5-sonnet-20241022       2    0.0994    0.285     0.456
@@ -105,7 +105,7 @@ python examples/carbon_per_llm_call/06_compare_regions_and_models.py
 ```
 
 ```text
-1000 input tokens, 300 output tokens per call, factors v3.8.0
+1000 input tokens, 300 output tokens per call, factors v3.8.3
 model            class      region    g CO2e    high g       Wh  mL water
 gpt-4o-mini          A  eu-north-1    0.0026    0.0035    0.031     0.187
 gpt-4o-mini          A   eu-west-1    0.0101    0.0160    0.031     0.046
