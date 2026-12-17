@@ -17,6 +17,7 @@
 - New `saef.integrations.dspy.SaefUsageTracker`, a DSPy usage tracker that records one estimate per usage entry DSPy adds, which is one per LM call, retried attempts that reported usage included in it. Usage that a nested `dspy.track_usage()` block rolls up into the tracker is counted once, and `dspy.Parallel` shares the tracker with its worker threads instead of deep-copying it. DSPy's own cache hits add no usage and are not counted. An error while estimating is logged and never fails the LM call. DSPy 3.5 reports `prompt_tokens` with cache reads and writes inside and `completion_tokens` with reasoning inside (`dspy/clients/call_result.py`). New optional extra `dspy`. Checked against `dspy` 3.5.0.
 - New `saef.integrations.crewai.SaefEventListener`, which records one estimate per CrewAI `LLMCallCompletedEvent`, with the usage normalized by CrewAI's own `UsageMetrics.from_provider_dict`, so Anthropic and Bedrock cache tokens are added back to the input count and Gemini thinking counts as output. New optional extra `crewai`, which needs `crewai>=1.15.46`, because older releases leave Anthropic or Bedrock cache tokens out of the input count. A call whose tool CrewAI runs inside `LLM.call` (with `available_functions`) has no usage on its event and is not counted. Checked against `crewai` 1.15.48 with a real crew on a mock HTTP transport. CrewAI's own OpenTelemetry spans are not used, because its span handler leaves the input count out for Gemini and Bedrock.
 - `saef[mcp]` allows `mcp` 1.30 again (`mcp>=1.2,<2`). The 3.4.0 pin `<1.30` made `saef[mcp]` impossible to install next to `saef[openai-agents]` or `saef[crewai]`, which both need `mcp>=1.30`, and in an existing environment it downgraded `mcp` under them. The `import mcp` failure that led to the pin no longer reproduces: the MCP server tests pass on a fresh install of `mcp` 1.30.0, with each `mcp-types` release from 2.0.0 to 2.3.0 installed beside it, and after a downgrade from `mcp` 2.3.0.
+- New JavaScript `SaefSpanExporter` in `somaai-saef/otel`, the equivalent of `saef.integrations.otel.SaefSpanExporter`. It wraps an OpenTelemetry span exporter and adds the same `saef.*` estimate attributes to spans with a model and token usage, read from the GenAI semantic conventions or the Vercel AI SDK telemetry attributes. Only per-model-call spans are enriched, so a trace is not counted twice. `@opentelemetry/sdk-trace-base` is an optional peer dependency.
 
 ## 3.14.0 (dataset SAEF v3.8.0, 2026-12-05, DOI 10.5281/zenodo.24873588)
 
@@ -26,6 +27,7 @@
 - Factor files carry operating-regime, idle, boundary and service-tier label columns (`model_factors.csv`, `factors_v3_lifecycle.csv`, `reserved_capacity_factors.csv`). The package reads them as data only.
 - `scripts/build_modality_factors.py` is the v3.8.0 generator and reads the class constants from `term_constants.csv` (added at the repository root) instead of the frozen v3.3.0 values. The parity fixture is regenerated from the v3.8.0 reference calculator.
 - `saef.DATASET_VERSION` and `factorVersion` read 3.8.0.
+
 
 ## 3.13.0 (dataset SAEF v3.7.0, 2026-12-03, DOI 10.5281/zenodo.24785467)
 
