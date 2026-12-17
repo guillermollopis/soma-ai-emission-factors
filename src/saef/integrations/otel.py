@@ -43,6 +43,16 @@ OPERATION_KEY = "gen_ai.operation.name"
 # Operations whose span is one model call. Others (invoke_agent, invoke_workflow, unknown names) may sum several calls.
 SINGLE_CALL_OPERATIONS = ("chat", "text_completion", "generate_content")
 MARKER = "saef.co2e_g"
+# Spans that repeat the token usage of the model calls below them, so counting them would count those calls twice,
+# as (provider, gen_ai.operation.name), or the span name for a span without an operation name.
+# Strands Agents puts its Agent's accumulated usage, which grows with every invocation of the same Agent, on the
+# container span as well as each call's own usage on the chat span (end_agent_span in strands/telemetry/tracer.py).
+# Google ADK's legacy telemetry schema (ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1) writes each call's usage on its
+# call_llm span as well as on the generate_content span below it, and on call_llm alone when a before_model_callback
+# answered without calling the model (trace_call_llm in google/adk/telemetry/tracing.py).
+AGGREGATING_SPANS = {
+    ("strands-agents", op) for op in ("invoke_agent", "invoke_swarm", "invoke_graph", "bidi_session")
+} | {("gcp.vertex.agent", "call_llm")}
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +105,11 @@ def requests_for(attrs):
         return None
     op = attrs.get(OPERATION_KEY)
     return 1 if op is None or op in SINGLE_CALL_OPERATIONS else None
+
+
+def aggregates_child_usage(attrs, name=None):
+    """Whether the span's usage repeats that of the model calls below it rather than being one call's own."""
+    return (_first(attrs, PROVIDER_KEYS), attrs.get(OPERATION_KEY) or name) in AGGREGATING_SPANS
 
 
 def input_includes_cache(span):
@@ -165,7 +180,9 @@ class SaefSpanExporter(SpanExporter):
     knows it (the cloud provider is taken from gen_ai.provider.name, for example aws.bedrock), otherwise the default.
     The resource's cloud.region is not used, because it says where your service runs, not where the model runs.
     Spans without usage, or for models out of scope, pass through unchanged. Spans that already carry saef.co2e_g are
-    not estimated again. If your instrumentations write usage on both a parent and a child span, both are counted.
+    not estimated again. The spans in saef.integrations.otel.AGGREGATING_SPANS, which repeat the usage of the model
+    calls below them (Strands Agents' invoke_agent, Google ADK's legacy call_llm), are skipped. Any other parent span that your instrumentations give usage of its own
+    is counted as well as its children.
 
     input_includes_cache(span) says whether a span's input token count includes cached tokens. The default follows the
     semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache.
@@ -187,7 +204,7 @@ class SaefSpanExporter(SpanExporter):
 
     def _enrich(self, span):
         attrs = span.attributes or {}
-        if MARKER in attrs:
+        if MARKER in attrs or aggregates_child_usage(attrs, span.name):
             return span
         usage = usage_from_attributes(attrs, self._includes_cache(span))
         if usage is None:
