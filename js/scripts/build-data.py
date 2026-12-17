@@ -47,7 +47,7 @@ assert f'DATASET_VERSION = "{version}"' in init
 out = {
     "datasetVersion": version,
     "datasetDoi": "10.5281/zenodo.20443585",
-    "datasetVersionDoi": "10.5281/zenodo.24873588",
+    "datasetVersionDoi": "10.5281/zenodo.25235660",
     "paperDoi": "10.1016/j.spc.2026.11.003",
     "constants": pick(rows("token_basis_constants.csv"), ["constant", "central"]),
     "cacheWeights": pick(rows("cache_weight_by_workload.csv"), ["use_case", "output_tokens_per_request"]),
