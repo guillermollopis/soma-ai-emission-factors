@@ -64,14 +64,17 @@ class SaefHelicone:
     def _call(self, method, request_id, path, body):
         self._send(method, f"{self.base_url}/v1/request/{request_id}/{path}", body, self.api_key, self.timeout)
 
-    def record(self, request_id, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, cost=None):
-        """Estimate one call and add it to the Helicone request. Returns the per-call dict, or None if out of scope."""
+    def record(self, request_id, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, cost=None, requests=1):
+        """Estimate one call and add it to the Helicone request. Returns the per-call dict, or None if out of scope.
+
+        A Helicone request is one model call, so requests is 1. If you pass counts summed over several calls (for
+        example an export row), pass their number as requests, or None for the default cached-input weight."""
         if not request_id:
             raise ValueError("request_id is required (the helicone-id response header)")
         if not self.api_key:
             raise ValueError("no Helicone API key: pass api_key= or set HELICONE_API_KEY")
         rec = self._tracker.record(
-            model, input_tokens, output_tokens, cached_input_tokens, region=region, cost=cost,
+            model, input_tokens, output_tokens, cached_input_tokens, region=region, cost=cost, requests=requests,
             extra={"helicone_request_id": request_id},
         )
         if rec is None:

@@ -96,7 +96,7 @@ describe("response shapes of other providers", () => {
       model: "gemini-2.5-flash", inputTokens: 8, cachedInputTokens: 0, outputTokens: 3,
     });
     const e = estimateFromResponse(GEMINI_REST, { region: "eu-west-1" });
-    const d = estimate({ model: "gemini-2.5-flash", region: "eu-west-1", inputTokens: 450, cachedInputTokens: 600, outputTokens: 500 });
+    const d = estimate({ model: "gemini-2.5-flash", region: "eu-west-1", inputTokens: 450, cachedInputTokens: 600, outputTokens: 500, requests: 1 });
     expect(e.kgCo2e).toBe(d.kgCo2e);
     expect(() => usageFromResponse({ model: "m", usage_metadata: { input_tokens: 5, output_tokens: 1 } })).toThrow(/no usage block/);
   });
@@ -116,7 +116,7 @@ describe("response shapes of other providers", () => {
     });
     expect(() => estimateFromResponse(resp)).toThrow(/pass model/);
     const model = "anthropic.claude-sonnet-4-5-20250929-v1:0";
-    const d = estimate({ model, inputTokens: 300, cachedInputTokens: 800, outputTokens: 40 });
+    const d = estimate({ model, inputTokens: 300, cachedInputTokens: 800, outputTokens: 40, requests: 1 });
     expect(estimateFromResponse(resp, { model }).kgCo2e).toBe(d.kgCo2e);
   });
 
@@ -182,5 +182,31 @@ describe("cached-input weight by workload", () => {
     expect(estimate({ ...base, outputTokens: 2820, requests: 10 }).effectiveTokens).toBeCloseTo(chat + 2820 / 1.339, 6);
     expect(d.warnings.some((w) => w.includes("agentic default"))).toBe(true);
     expect(() => estimate({ ...base, useCase: "poetry" })).toThrow(/useCase/);
+  });
+});
+
+describe("requests on per-call helpers", () => {
+  const resp = { model: "gpt-4o", usage: { prompt_tokens: 1000, completion_tokens: 2000, prompt_tokens_details: { cached_tokens: 400 } } };
+  const noCache = { model: "gpt-4o", usage: { prompt_tokens: 1000, completion_tokens: 2000 } };
+  const base = { model: "gpt-4o", region: "eu-west-1", outputTokens: 2000 };
+  const one = estimate({ ...base, inputTokens: 600, cachedInputTokens: 400, requests: 1 });
+  const dflt = estimate({ ...base, inputTokens: 600, cachedInputTokens: 400 });
+
+  it("estimateFromResponse and addResponse treat one response as one request", () => {
+    expect(one.kgCo2e).not.toBe(dflt.kgCo2e);
+    expect(estimateFromResponse(resp, { region: "eu-west-1" })).toEqual(one);
+    const t = new Tracker({ region: "eu-west-1" });
+    expect(t.addResponse(resp)?.kgCo2e).toBe(one.kgCo2e);
+  });
+
+  it("Tracker.add keeps the default weight unless requests is given", () => {
+    const t = new Tracker({ region: "eu-west-1" });
+    const c = { model: "gpt-4o", inputTokens: 600, cachedInputTokens: 400, outputTokens: 2000 };
+    expect(t.add(c)?.kgCo2e).toBe(dflt.kgCo2e);
+    expect(t.add({ ...c, requests: 1 })?.kgCo2e).toBe(one.kgCo2e);
+  });
+
+  it("records without cached input are unchanged", () => {
+    expect(estimateFromResponse(noCache, { region: "eu-west-1" })).toEqual(estimate({ ...base, inputTokens: 1000 }));
   });
 });

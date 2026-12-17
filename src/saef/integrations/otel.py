@@ -39,6 +39,9 @@ OI_CACHE_READ_KEYS = ("llm.token_count.prompt_details.cache_read",)
 OI_CACHE_WRITE_KEYS = ("llm.token_count.prompt_details.cache_write",)
 OI_MODEL_KEYS = ("llm.response.model_name", "llm.model_name", "llm.request.model_name")
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
+OPERATION_KEY = "gen_ai.operation.name"
+# Operations whose span is one model call. Others (invoke_agent, invoke_workflow, unknown names) may sum several calls.
+SINGLE_CALL_OPERATIONS = ("chat", "text_completion", "generate_content")
 MARKER = "saef.co2e_g"
 
 logger = logging.getLogger(__name__)
@@ -84,6 +87,14 @@ def usage_from_attributes(attrs, input_includes_cache=True):
     if not isinstance(model, str) or not model or inp + read + out <= 0:
         return None
     return model, inp, read, out
+
+
+def requests_for(attrs):
+    """1 when the span is one model call, else None so the default cached-input weight applies."""
+    if attrs.get(OI_KIND_KEY) not in (None, "LLM"):
+        return None
+    op = attrs.get(OPERATION_KEY)
+    return 1 if op is None or op in SINGLE_CALL_OPERATIONS else None
 
 
 def input_includes_cache(span):
@@ -157,7 +168,11 @@ class SaefSpanExporter(SpanExporter):
     not estimated again. If your instrumentations write usage on both a parent and a child span, both are counted.
 
     input_includes_cache(span) says whether a span's input token count includes cached tokens. The default follows the
-    semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache."""
+    semantic conventions, with the exceptions in saef.integrations.otel.input_includes_cache.
+
+    A model-call span (gen_ai.operation.name chat, text_completion or generate_content, none, or OpenInference kind LLM)
+    is one request, so its cached input is weighted with O = the span's own output tokens (requests=1). A span with
+    another operation, for example invoke_agent, can sum several calls and keeps the default cached-input weight."""
 
     def __init__(self, exporter, region=None, log_path=None, input_includes_cache=input_includes_cache):
         self._exporter = exporter
@@ -183,6 +198,7 @@ class SaefSpanExporter(SpanExporter):
         ctx = span.context
         rec = self._tracker.record(
             model, inp, out, cached, region=region, provider=_cloud_provider(attrs) if region else None,
+            requests=requests_for(attrs),
             extra={"trace_id": format(ctx.trace_id, "032x"), "span_id": format(ctx.span_id, "016x")} if ctx else None,
         )
         if rec is None:

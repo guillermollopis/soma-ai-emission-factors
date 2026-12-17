@@ -92,6 +92,8 @@ def estimate_from_response(resp, region=None, provider=None, model=None):
     """Estimate for one response object. The model comes from resp.model (Gemini: model_version) unless model= is
     passed.
 
+    One response is one model call, so cached input is weighted with O = the response's output tokens (requests=1).
+
     Image responses also pass the number of images in resp.data, and transcription responses billed by duration are
     charged on usage.seconds."""
     seconds = _get(_get(resp, "usage"), "seconds")
@@ -109,5 +111,5 @@ def estimate_from_response(resp, region=None, provider=None, model=None):
         return estimate(model=model, region=region or default_region(), provider=provider, usage=units)
     return estimate(
         model=model, region=region or default_region(), provider=provider,
-        input_tokens=inp, cached_input_tokens=cached, output_tokens=out,
+        input_tokens=inp, cached_input_tokens=cached, output_tokens=out, requests=1,
     )

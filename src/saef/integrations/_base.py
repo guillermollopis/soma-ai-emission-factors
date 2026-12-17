@@ -56,8 +56,9 @@ class Tracker:
             self._kg_costed = 0.0
             self._by_model = {}
 
-    def _estimate(self, model, input_tokens, output_tokens, cached_input_tokens, region, provider):
-        kw = dict(model=model, input_tokens=input_tokens, output_tokens=output_tokens, cached_input_tokens=cached_input_tokens)
+    def _estimate(self, model, input_tokens, output_tokens, cached_input_tokens, region, provider, requests):
+        kw = dict(model=model, input_tokens=input_tokens, output_tokens=output_tokens, cached_input_tokens=cached_input_tokens,
+                  requests=requests)
         try:
             return estimate(region=region or self.region, provider=provider or self.provider, **kw)
         except SaefError:
@@ -66,15 +67,19 @@ class Tracker:
             raise
 
     def record(self, model, input_tokens, output_tokens, cached_input_tokens=0, region=None, provider=None, extra=None,
-               cost=None, cost_currency="USD"):
+               cost=None, cost_currency="USD", requests=None):
         """Estimate one call, add it to the totals and return a plain dict, or None if the model is out of scope.
 
         cost is the price of the call as reported by the framework, never computed here. It is stored next to the
         estimate only when it is a number >= 0.
 
+        requests is the number of model calls the counts cover. It sets the output tokens per request O of the cached-input
+        weight (O = output_tokens / requests). Leave it None when the record may sum several calls and the count is
+        unknown: the default agentic weight then applies.
+
         A per-call region that SAEF does not know falls back to the configured region."""
         try:
-            e = self._estimate(model, input_tokens, output_tokens, cached_input_tokens, region, provider)
+            e = self._estimate(model, input_tokens, output_tokens, cached_input_tokens, region, provider, requests)
         except SaefError:
             with self._lock:
                 self._skipped += 1
