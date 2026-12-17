@@ -54,7 +54,10 @@ class SaefUsageTracker(UsageTracker):
     region defaults to env SAEF_REGION, then 'global-average'. The model is the LM's model string, for example
     "openai/gpt-4o-mini". DSPy reports usage in the OpenAI shape: prompt_tokens includes
     prompt_tokens_details.cached_tokens, which get the cache credit, and completion_tokens includes reasoning
-    tokens. Entries without token usage are not counted."""
+    tokens. Entries without token usage are not counted.
+
+    Each entry is weighted as one request (requests=1). An entry DSPy built from several requests (a retried attempt,
+    or a direct lm(prompt, n=k) call) therefore gets a higher cached-input weight than k separate requests would."""
 
     def __init__(self, region=None, log_path=None):
         super().__init__()
