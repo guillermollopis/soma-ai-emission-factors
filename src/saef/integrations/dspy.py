@@ -78,7 +78,7 @@ class SaefUsageTracker(UsageTracker):
         try:
             _, inp, cached, out = usage_from_response({"model": lm, "usage": entry})
             if inp + cached + out > 0:
-                self._tracker.record(lm, inp, out, cached)
+                self._tracker.record(lm, inp, out, cached, requests=1)
         except SaefError:
             pass
         except Exception:

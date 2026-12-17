@@ -56,7 +56,7 @@ class SaefTraceProcessor(TracingProcessor):
             self._tracker.skip()
             return
         self._tracker.record(
-            model, inp - cached, out, cached, extra={"trace_id": span.trace_id, "span_id": span.span_id},
+            model, inp - cached, out, cached, extra={"trace_id": span.trace_id, "span_id": span.span_id}, requests=1,
         )
 
     def on_trace_start(self, trace):

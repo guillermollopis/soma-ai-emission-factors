@@ -22,6 +22,7 @@ const AI_SDK_MODEL_CALL = /\.do[A-Z]\w*$/;
 const AI_SDK_PROVIDER_KEYS = ["gen_ai.system", "ai.model.provider"];
 const AI_SDK_INPUT_EXCLUDES_CACHE = /anthropic|bedrock/;
 const MARKER = "saef.co2e_g";
+const SINGLE_CALL_OPERATIONS = ["chat", "text_completion", "generate_content"];
 
 type Attrs = ReadableSpan["attributes"];
 type ExportCallback = Parameters<SpanExporter["export"]>[1];
@@ -94,6 +95,14 @@ export function isAiSdkAggregateSpan(attrs: Attrs): boolean {
   return attrs["gen_ai.operation.name"] === "invoke_agent" || (typeof op === "string" && !AI_SDK_MODEL_CALL.test(op));
 }
 
+/** 1 when the span is one model call, otherwise undefined, so the default cached-input weight applies. */
+export function requestsFor(attrs: Attrs): number | undefined {
+  const sdkOp = attrs["ai.operationId"];
+  if (typeof sdkOp === "string") return AI_SDK_MODEL_CALL.test(sdkOp) ? 1 : undefined;
+  const op = attrs["gen_ai.operation.name"];
+  return op === undefined || (typeof op === "string" && SINGLE_CALL_OPERATIONS.includes(op)) ? 1 : undefined;
+}
+
 function cloudProvider(attrs: Attrs): string | undefined {
   const name = first(attrs, PROVIDER_KEYS);
   if (typeof name !== "string") return undefined;
@@ -152,6 +161,7 @@ export class SaefSpanExporter implements SpanExporter {
       outputTokens: u.outputTokens,
       region: hasRegion ? region : undefined,
       provider: hasRegion ? cloudProvider(attrs) : undefined,
+      requests: requestsFor(attrs),
     });
     if (!e) return span;
     const extra: Attrs = {

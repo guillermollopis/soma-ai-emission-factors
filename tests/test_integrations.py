@@ -1319,9 +1319,9 @@ def test_pydantic_ai_spans_through_otel_exporter_one_estimate_per_model_request(
     assert run.usage.input_tokens == 2200 and run.usage.cache_read_tokens == 1300
     chats = [s for s in mem.get_finished_spans() if "saef.co2e_g" in s.attributes]
     expected = [
-        direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300),
-        direct(model="gpt-4o", region="eu-west-1", input_tokens=500, cached_input_tokens=500, output_tokens=50),
-        direct(model="claude-sonnet-4-5", region="eu-west-1", input_tokens=90, output_tokens=10),
+        direct(requests=1, model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300),
+        direct(requests=1, model="gpt-4o", region="eu-west-1", input_tokens=500, cached_input_tokens=500, output_tokens=50),
+        direct(requests=1, model="claude-sonnet-4-5", region="eu-west-1", input_tokens=90, output_tokens=10),
     ]
     assert [s.attributes["saef.co2e_g"] for s in chats] == [pytest.approx(d.kg_co2e * 1000) for d in expected]
     t = exp.totals()
@@ -1373,8 +1373,8 @@ def test_openai_agents_processor_reads_responses_and_chat_completions_models(age
     Runner.run_sync(Agent(name="b", model=OpenAIChatCompletionsModel("gpt-4o-mini", client)), "Hello")
     t = processor.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
-    responses = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
-    chat = direct(model="gpt-4o-mini", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    responses = direct(requests=1, model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    chat = direct(requests=1, model="gpt-4o-mini", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
     assert t["by_model"]["gpt-4o-2024-08-06"]["kg_co2e"] == responses.kg_co2e
     assert t["by_model"]["gpt-4o-mini"]["kg_co2e"] == chat.kg_co2e
     assert t["kg_co2e"] == pytest.approx(responses.kg_co2e + chat.kg_co2e)
@@ -1425,7 +1425,7 @@ def test_dspy_usage_tracker_one_estimate_per_lm_call():
         predict(question="Sea colour?")
     t = tracker.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1600, 600)
-    d = direct(model="openai/gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    d = direct(requests=1, model="openai/gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
     assert t["kg_co2e"] == pytest.approx(2 * d.kg_co2e)
     assert len(tracker.usage_data["openai/gpt-4o"]) == 2
     tracker.reset()
@@ -1486,7 +1486,7 @@ def test_crewai_listener_real_crew_with_openai_provider(crewai_listener):
     t = listener.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 400, 600, 200)
     assert crew.usage_metrics.prompt_tokens == 1000 and crew.usage_metrics.cached_prompt_tokens == 600
-    assert t["kg_co2e"] == direct(model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200).kg_co2e
+    assert t["kg_co2e"] == direct(requests=1, model="gpt-4o", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200).kg_co2e
 
 
 @pytest.mark.parametrize("model, usage, expected", [
@@ -1725,8 +1725,8 @@ def test_smolagents_step_callback_counts_each_model_call_with_the_raw_cache_spli
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
     # The served model id from the raw response, not the configured "gpt-4o", and the cache credit smolagents drops.
     assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o-2024-08-06": 2}
-    first = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
-    second = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    first = direct(requests=1, model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    second = direct(requests=1, model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
     assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
 
 
@@ -1816,7 +1816,7 @@ def test_smolagents_step_callback_reads_a_bedrock_raw_response_and_skips_steps_w
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, 300, 800, 40)
     # The step with zero tokens and the step with no model name; the step with no usage made no completed call.
     assert t["skipped_calls"] == 2
-    d = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+    d = direct(requests=1, model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
                input_tokens=300, cached_input_tokens=800, output_tokens=40)
     assert t["kg_co2e"] == d.kg_co2e
     lines = [json.loads(line) for line in log.read_text().splitlines()]
@@ -1904,8 +1904,8 @@ def test_autogen_log_handler_counts_each_model_call_with_the_response_cache_spli
     t = autogen_handler.totals()
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 800, 1400, 500)
     assert {k: v["calls"] for k, v in t["by_model"].items()} == {"gpt-4o-2024-08-06": 2}
-    first = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
-    second = direct(model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    first = direct(requests=1, model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=600, output_tokens=200)
+    second = direct(requests=1, model="gpt-4o-2024-08-06", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
     assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
 
 
@@ -1972,7 +1972,7 @@ def test_autogen_log_handler_reads_each_client_response_shape(autogen_handler, r
     else:
         model, inp, cached, out = expected
         assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (1, inp, cached, out)
-        assert t["kg_co2e"] == direct(model=model, region="eu-west-1", input_tokens=inp,
+        assert t["kg_co2e"] == direct(requests=1, model=model, region="eu-west-1", input_tokens=inp,
                                       cached_input_tokens=cached, output_tokens=out).kg_co2e
 
 
@@ -2055,9 +2055,9 @@ def test_strands_hooks_count_each_model_call_by_the_providers_own_cache_rule():
     t = hooks.totals()
     # Bedrock: 100 + 800 + 100 = 1000 prompt, 800 of it cached. OpenAI: 1000 prompt, 600 of it cached.
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 600, 1400, 500)
-    bedrock = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+    bedrock = direct(requests=1, model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
                      input_tokens=200, cached_input_tokens=800, output_tokens=300)
-    openai = direct(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
+    openai = direct(requests=1, model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region="eu-west-1",
                     input_tokens=400, cached_input_tokens=600, output_tokens=200)
     assert t["kg_co2e"] == pytest.approx(bedrock.kg_co2e + openai.kg_co2e)
     hooks.reset()
@@ -2225,8 +2225,8 @@ def test_google_adk_plugin_counts_one_estimate_per_model_call_and_skips_fragment
     t = plugin.totals()
     # input is prompt + tool_use_prompt, output is candidates + thoughts, and the cached part of the prompt is cached.
     assert (t["calls"], t["input_tokens"], t["cached_input_tokens"], t["output_tokens"]) == (2, 950, 800, 440)
-    first = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
-    second = direct(model="gemini-2.5-flash", region="eu-west-1", input_tokens=550, output_tokens=140)
+    first = direct(requests=1, model="gemini-2.5-flash", region="eu-west-1", input_tokens=400, cached_input_tokens=800, output_tokens=300)
+    second = direct(requests=1, model="gemini-2.5-flash", region="eu-west-1", input_tokens=550, output_tokens=140)
     assert t["kg_co2e"] == pytest.approx(first.kg_co2e + second.kg_co2e)
 
 

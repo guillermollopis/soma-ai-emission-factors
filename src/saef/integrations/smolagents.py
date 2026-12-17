@@ -80,4 +80,4 @@ class SaefStepCallback:
             self._tracker.skip()
             return
         extra = {"step_number": step.step_number} if isinstance(step, ActionStep) else None
-        self._tracker.record(model, inp, out, cached, extra=extra)
+        self._tracker.record(model, inp, out, cached, extra=extra, requests=1)

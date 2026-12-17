@@ -100,4 +100,4 @@ class SaefHooks:
         if inp + out <= 0 or model is None:
             self._tracker.skip()
             return
-        self._tracker.record(model, inp - cached, out, cached)
+        self._tracker.record(model, inp - cached, out, cached, requests=1)

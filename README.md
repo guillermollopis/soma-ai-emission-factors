@@ -172,7 +172,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 LangChain v1 agents can use middleware instead of a callback. `SaefMiddleware` hooks `wrap_model_call` and `awrap_model_call`, records one estimate per model call, and with `attach=True` also writes the estimate to `AIMessage.response_metadata["saef"]`. It needs the `langchain` package, which the `langchain` extra installs. The example again uses a fake chat model.
@@ -200,8 +200,8 @@ print(out["messages"][-1].response_metadata["saef"]["kg_co2e"])
 
 ```text
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
-3.068465686785111e-05
+2.985e-05 kg CO2e, 4.582e-05 high case
+2.9854360788232524e-05
 ```
 
 LlamaIndex, installed with `pip install "saef[llamaindex]"`. `SaefEventHandler` listens to LlamaIndex's instrumentation events and records one estimate per finished chat or completion call, reading token usage from the provider's raw response. The model name comes from the raw response, then from the call's start event. Streaming calls count only if the last chunk carries usage. This example uses a fake LLM so it runs offline. With a real LLM you register the handler once and call it as usual.
@@ -236,7 +236,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 Haystack 2.x, installed with `pip install "saef[haystack]"`. `SaefTracker` is a pass-through component. Connect `replies` from a ChatGenerator, which carries the model and usage in each reply's `meta`. For a text Generator such as `OpenAIGenerator`, also connect its `meta` output to `meta`. It outputs the replies unchanged plus `saef`, one estimate dict per model call with a model name and token usage (a call with n > 1 returns several replies and one dict), and keeps running totals. This example uses a fake generator so it runs offline. With a real one you add, for example, `OpenAIChatGenerator` in its place.
@@ -268,9 +268,9 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```
 
 ```text
-3.068465686785111e-05
+2.9854360788232524e-05
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 Agent frameworks: Pydantic AI, the OpenAI Agents SDK, DSPy, CrewAI, smolagents, AutoGen, Strands Agents and Google ADK. Each records one estimate per model call, with that call's own model name, so a run that calls several models, or one model several times, gets one record per call.
@@ -307,7 +307,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: each model request span carries `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and `gen_ai.usage.cache_read.input_tokens`. Pydantic AI counts cache reads and cache writes inside `input_tokens` on every provider, Anthropic and Bedrock included, and reasoning tokens inside `output_tokens` (`RequestUsage` in `pydantic_ai/usage.py`). Cache reads get the cache credit, and cache writes and reasoning count as ordinary input and output. The agent run span carries the run totals under `gen_ai.aggregated_usage.*`, which the exporter does not read, so no call is counted twice. Keep `use_aggregated_usage_attribute_names` at its default for that reason.
@@ -345,7 +345,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 
 ```text
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: `input_tokens`, `output_tokens` and `input_tokens_details.cached_tokens` from the span's usage. The SDK copies the Responses API usage as it comes and maps Chat Completions `prompt_tokens` and `completion_tokens` to the same names (`agents/models/openai_responses.py`, `agents/models/openai_chatcompletions.py`), so `input_tokens` includes the cached tokens, which get the cache credit, and `output_tokens` includes reasoning tokens. For Responses API models the model is the served model id, for example `gpt-4o-2024-08-06`, and for Chat Completions and LiteLLM models it is the configured model name. The SDK attaches the response to its span only while `trace_include_sensitive_data` is on (the default), so with it off, Responses API calls have no model, are not estimated, and are counted in `totals()["skipped_calls"]`. Chat Completions and LiteLLM models keep the model on their span either way. `RunHooks.on_llm_end` is no way around this: it receives the `ModelResponse` without a model name, and the agent it receives does not show a model set with `RunConfig(model=...)`. Nothing is counted while tracing is disabled. Each model call has its own span, so calls that ask for a tool, hand off to another agent, run inside a nested agent or stream are each counted once. If you run agents through `LitellmModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
@@ -377,7 +377,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: DSPy reports usage in the OpenAI shape, `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens`. From DSPy 3.5, `prompt_tokens` includes cache reads and cache writes and `completion_tokens` includes reasoning, on every provider (`usage_dict` in `dspy/clients/call_result.py`). The model is the LM's model string, for example `openai/gpt-4o`. DSPy sends some models through LiteLLM, so if you also register the LiteLLM callback above, use only one of the two.
@@ -432,7 +432,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: the event's `model` and `usage`, normalized with `UsageMetrics.from_provider_dict` (`crewai/types/usage_metrics.py`), the function CrewAI uses for its own token totals. It puts cache reads and cache writes inside `prompt_tokens` on every provider, adding them back for Anthropic and Bedrock, which report them beside the input count. `completion_tokens` includes reasoning, Gemini thinking included. `cached_prompt_tokens` (cache reads) get the cache credit. CrewAI's own OpenTelemetry span handler reads only `prompt_tokens` or `input_tokens` (`crewai/telemetry/tracing/handlers.py`), so its spans for Gemini and Bedrock calls carry no input count, which is why saef reads the event instead. When CrewAI runs a tool itself inside `LLM.call`, which it does when it is given `available_functions` (agent reasoning does this), it emits that call's completed event without usage, so that call is not counted, although CrewAI's own `usage_metrics` count it. Tool-call events without usage and streaming chunk events are not counted. If CrewAI sends a model through LiteLLM and you also register the LiteLLM callback above, use only one of the two.
@@ -475,7 +475,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: the provider's own response first, then smolagents' token counts. smolagents' `TokenUsage` holds only `input_tokens` and `output_tokens`, with no cache count (`smolagents/monitoring.py`), and each model keeps the provider's semantics: `OpenAIModel`, `LiteLLMModel` and `InferenceClientModel` put `usage.prompt_tokens` there, which includes cache reads, while `AmazonBedrockModel` puts `usage["inputTokens"]` there, which excludes both cache reads and cache writes (`smolagents/models.py`). Taken on its own that count would over-charge the first and under-charge the second, so a step whose `model_output_message` carries the raw provider response, which is every API model that is not streamed, is read with the same reader saef uses for a bare API response: cache reads get the cache credit, Bedrock cache writes are added back to the input, and the model is the served model id, for example `gpt-4o-2024-08-06`. The step's `TokenUsage` is the fallback for local models (`TransformersModel`, `VLLMModel`, `MLXModel`) and for streamed calls, where smolagents builds the message itself and keeps no raw response; those get no cache credit, and the model name is the agent's `model_id`. Task steps, final answer steps and an action step whose model call failed are not counted. A planning step, or an action step with a model output, whose call reported no tokens (a model that sets no `token_usage`, a stream without a usage chunk), and a step with usage and no model name anywhere, are counted in `totals()["skipped_calls"]`. If you run smolagents through `LiteLLMModel` and also register the LiteLLM callback above, use only one of the two so no call is counted twice.
@@ -519,7 +519,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: the provider's own response, which the event carries whole. AutoGen's `RequestUsage` holds only `prompt_tokens` and `completion_tokens` (`autogen_core/models/_types.py`) and no client reads a cache field into it, so on its own it would over-charge OpenAI and Azure, whose `prompt_tokens` includes cache reads, and lose Anthropic's cache reads entirely, because its `input_tokens` excludes them (`_openai_client.py`, `_anthropic_client.py` in `autogen_ext/models/`). A non-streamed call logs `response=result.model_dump()`, the provider object itself, so saef reads it with the same reader it uses for a bare API response: cache reads get the cache credit, Anthropic and Bedrock cache writes are added back to the input, and the model is the served model id. The event's own counts are the fallback for a client whose response has no usage block, such as Ollama. A streamed call logs an `LLMStreamEndEvent` whose response is AutoGen's own `CreateResult`, which has no model field, and the event does not carry the model either, so streamed calls are counted in `totals()["skipped_calls"]` rather than guessed; `AssistantAgent` streams only with `model_client_stream=True`. Each event is one call to the provider, so an event with no tokens, which is what an OpenAI stream reports unless `include_usage` is set, is counted in `skipped_calls` too. AutoGen's own OpenTelemetry spans (`create_agent`, `invoke_agent`, `execute_tool`) carry no token counts, so `SaefSpanExporter` neither helps nor double counts here; if you would rather instrument the provider SDK, an instrumentation that writes GenAI or OpenInference LLM spans works with the exporter, and AutoGen adds no competing usage-bearing parent span. An error while estimating is logged and never fails the model call.
@@ -566,7 +566,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-3.068e-05 kg CO2e, 4.717e-05 high case
+2.985e-05 kg CO2e, 4.582e-05 high case
 ```
 
 What is read: the `Usage` that Strands attaches to the assistant message it hands the hook. Strands passes each provider's counts through unchanged, so whether `inputTokens` already holds the cache counts differs by provider, and the totals say which: `inputTokens + outputTokens == totalTokens` means they are already inside it, as for OpenAI, Gemini, LiteLLM and llama.cpp, otherwise they are added to it, as for Bedrock and Anthropic, which report them beside the input count. That is Strands' own rule, the one it applies before writing its span attributes (`_total_prompt_tokens` in `strands/telemetry/metrics.py`, and the `Usage` docstring in `strands/types/event_loop.py`), and `saef.integrations.strands.total_prompt_tokens` is tested against it. Cache reads then get the cache credit, cache writes count as ordinary uncached input, and reasoning is inside `outputTokens`. The model is the model's own `model_id`, so a model without one, such as a SageMaker endpoint, is counted in `totals()["skipped_calls"]`. A failed call and a call that a `BeforeModelCallEvent` hook cancelled are not counted; a call whose stream reported no usage is counted in `totals()["skipped_calls"]`. `Agent.structured_output()`, conversation compression and `Model.summarize()` do not fire the event, so their calls are not counted at all; and under a `ModelRouter`, `agent.model` names the first candidate rather than the model that ran, which is a known limitation of Strands' own routing. Strands' OpenTelemetry spans are an alternative: its `chat` span carries the cache-inclusive input count under the GenAI names, so `SaefSpanExporter` reads it correctly, and the exporter now skips the `invoke_agent`, `invoke_swarm`, `invoke_graph` and `bidi_session` spans, whose usage is the Agent's running total across every invocation of that Agent object and would otherwise be counted as extra calls.
@@ -622,7 +622,7 @@ print(f"{t['kg_co2e']:.3e} kg CO2e, {t['kg_co2e_high_case']:.3e} high case")
 ```text
 Hi there
 1 400 800 300
-9.082e-06 kg CO2e, 1.423e-05 high case
+8.824e-06 kg CO2e, 1.381e-05 high case
 ```
 
 What is read: the `usage_metadata` on the `LlmResponse` ADK hands `after_model_callback`, read as ADK's own telemetry reads it (`TokenUsage.from_usage_metadata` in `google/adk/telemetry/_token_usage.py`). ADK normalizes every backend into the Gemini usage shape, Anthropic's separate cache counts folded into the prompt count and its thinking moved out of the output count (`_prompt_token_count` in `google/adk/models/anthropic_llm.py`), so one reading covers Gemini, Anthropic, LiteLLM and OpenAI, with one exception below. Input is `prompt_token_count` plus `tool_use_prompt_token_count`, the tokens of server-side tool results that Gemini reports outside the prompt count; output is `candidates_token_count` plus `thoughts_token_count`, except from ADK's OpenAI and LiteLLM backends, which put OpenAI's `completion_tokens`, reasoning included, in `candidates_token_count` and the reasoning count again in `thoughts_token_count` (`google/adk/integrations/openai/_openai_llm.py` says so); `total_token_count` tells the two shapes apart, and where it equals input plus candidates the reasoning is not added a second time; and `cached_content_token_count` is a breakdown of the prompt count, so it gets the cache credit and is not added on top. Cache writes are inside the prompt count too and count as ordinary uncached input. The model is the response's `model_version`, or the model the request named when the backend sets none, as ADK's OpenAI chat backend does. Each model call is counted once. A streamed fragment (`partial`) is never counted, and since a call can hand over more than one complete response, each with the call's usage so far (ADK's LiteLLM backend splits text and tool calls into two, and with `ADK_DISABLE_PROGRESSIVE_SSE_STREAMING` a Gemini stream gives one per text run and function call), only the first complete response with usage is counted. A call that ends with no usage at all, and a response with no `model_version`, are counted in `totals()["skipped_calls"]`, the former when the run ends. On a live (bidi) connection every response that carries usage is counted. A call answered by a `before_model_callback` never reaches the plugin and is not counted. An error while estimating is logged, which matters here because ADK re-raises a plugin error as a `RuntimeError` and would otherwise fail the model call. `SaefSpanExporter` is an alternative: ADK's `generate_content {model}` span carries the same counts under the GenAI names, except that for its OpenAI and LiteLLM backends ADK's own output count includes the reasoning tokens twice, so prefer the plugin for reasoning models there; and under ADK's default telemetry schema it is the only span per call that carries usage, the `invoke_agent` and `invoke_workflow` totals going to metrics rather than span attributes. Do not combine the two. `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1` makes ADK write each call's usage on a `call_llm` span as well, and on that span alone when a `before_model_callback` answered without calling the model; the exporter skips `call_llm` spans, so each call is still counted once.
@@ -657,10 +657,10 @@ for k, v in span.attributes.items():
 ```
 
 ```text
-saef.co2e_g 3.068e-02
-saef.co2e_g_high 4.717e-02
-saef.energy_kwh 8.672e-05
-saef.water_l 1.290e-04
+saef.co2e_g 2.985e-02
+saef.co2e_g_high 4.582e-02
+saef.energy_kwh 8.398e-05
+saef.water_l 1.249e-04
 saef.region eu-west-1
 saef.model_class B
 saef.version 3.8.0
@@ -716,10 +716,10 @@ saef_lf.score_response(resp, trace_id="0af7651916cd43dd8448eb211c80319c")
 ```
 
 ```text
-saef_co2e_g 3.068e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_co2e_g_high 4.717e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_energy_kwh 8.672e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
-saef_water_l 1.290e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g 2.985e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_co2e_g_high 4.582e-02 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_energy_kwh 8.398e-05 0af7651916cd43dd8448eb211c80319c NUMERIC
+saef_water_l 1.249e-04 0af7651916cd43dd8448eb211c80319c NUMERIC
 ```
 
 With a real client, call `saef_lf.score_response(resp)` inside `with get_client().start_as_current_observation(as_type="generation", ...)` to score that generation, or `saef_lf.score(model, input_tokens, output_tokens, cached_input_tokens, trace_id=...)` from token counts.
@@ -739,10 +739,10 @@ saef_hc.record("8f1c2a5e-0000-4000-8000-000000000000", "gpt-4o", 400, 300, cache
 ```
 
 ```text
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.030684656867851108'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04717207505109863'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.672307991455507e-05'}
-PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012896440043015607'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g', 'value': '0.029854360788232524'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_co2e_g_high', 'value': '0.04582093691113875'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_energy_kwh', 'value': '8.398347404541207e-05'}
+PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_water_l', 'value': '0.00012489037966570594'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_region', 'value': 'eu-west-1'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_model_class', 'value': 'B'}
 PUT request/8f1c2a5e-0000-4000-8000-000000000000/property {'key': 'saef_version', 'value': '3.8.0'}
@@ -770,7 +770,7 @@ print(e.model_class, f"{e.kg_co2e:.3e}", f"{e.kg_co2e_high_case:.3e}", f"{e.wate
 ```
 
 ```text
-B 2.867e-05 4.269e-05 0.1097
+B 2.294e-05 3.337e-05 0.0816
 ```
 
 Every figure is an estimate. Models the dataset treats as out of scope, such as music generation, and calls whose usage does not fit the model type, are skipped and counted in `totals()["skipped_calls"]`.

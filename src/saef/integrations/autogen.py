@@ -79,4 +79,4 @@ class SaefLogHandler(logging.Handler):
             self._tracker.skip()
             return
         agent_id = event.kwargs.get("agent_id")
-        self._tracker.record(model, inp, out, cached, extra={"agent_id": agent_id} if agent_id else None)
+        self._tracker.record(model, inp, out, cached, extra={"agent_id": agent_id} if agent_id else None, requests=1)

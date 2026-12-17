@@ -48,4 +48,4 @@ class SaefEventListener(BaseEventListener):
         cached = min(usage.cached_prompt_tokens, inp)
         if inp + out <= 0:
             return
-        self._tracker.record(event.model, inp - cached, out, cached, extra={"call_id": event.call_id})
+        self._tracker.record(event.model, inp - cached, out, cached, extra={"call_id": event.call_id}, requests=1)

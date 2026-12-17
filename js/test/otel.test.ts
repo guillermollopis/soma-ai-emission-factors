@@ -33,7 +33,7 @@ describe("SaefSpanExporter", () => {
       "gen_ai.usage.output_tokens": 300,
       "gen_ai.usage.cache_read.input_tokens": 800,
     });
-    const d = estimate({ model: "gpt-4o-2024-08-06", region: "eu-west-1", inputTokens: 400, cachedInputTokens: 800, outputTokens: 300 });
+    const d = estimate({ model: "gpt-4o-2024-08-06", region: "eu-west-1", inputTokens: 400, cachedInputTokens: 800, outputTokens: 300, requests: 1 });
     const a = byName(mem, "chat gpt-4o").attributes;
     expect(a["saef.co2e_g"]).toBeCloseTo(d.kgCo2e * 1000, 12);
     expect(a["saef.co2e_g_high"]).toBeCloseTo(d.kgCo2eHighCase * 1000, 12);
@@ -62,7 +62,7 @@ describe("SaefSpanExporter", () => {
     span("ai.generateText", { "ai.operationId": "ai.generateText", "ai.model.id": "claude-sonnet-4-5", "ai.model.provider": "anthropic.messages", ...usage }, [
       ["ai.generateText.doGenerate", { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "claude-sonnet-4-5", "ai.response.model": "claude-sonnet-4-5", ...usage }],
     ]);
-    const d = estimate({ model: "claude-sonnet-4-5", region: "eu-west-1", inputTokens: 200, cachedInputTokens: 1800, outputTokens: 150 });
+    const d = estimate({ model: "claude-sonnet-4-5", region: "eu-west-1", inputTokens: 200, cachedInputTokens: 1800, outputTokens: 150, requests: 1 });
     expect(byName(mem, "ai.generateText.doGenerate").attributes["saef.co2e_g"]).toBeCloseTo(d.kgCo2e * 1000, 12);
     expect(saefKeys(byName(mem, "ai.generateText"))).toEqual([]);
     expect(exporter.totals().calls).toBe(1);
@@ -106,6 +106,21 @@ describe("SaefSpanExporter", () => {
     expect(exporter.totals().calls).toBe(1);
   });
 
+  it("weights cached input as one request on model-call spans and keeps the default weight on other operations", () => {
+    const attrs = { "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 2000, "gen_ai.usage.cache_read.input_tokens": 400 };
+    const tokens = { model: "gpt-4o", region: "eu-west-1", inputTokens: 600, cachedInputTokens: 400, outputTokens: 2000 };
+    const one = estimate({ ...tokens, requests: 1 }).kgCo2e * 1000;
+    const fallback = estimate(tokens).kgCo2e * 1000;
+    expect(one).not.toBeCloseTo(fallback, 6);
+    const { mem, span } = setup();
+    for (const op of ["chat", "text_completion", "generate_content", "some_future_op"]) span(op, { ...attrs, "gen_ai.operation.name": op });
+    span("no operation", attrs);
+    for (const name of ["chat", "text_completion", "generate_content", "no operation"]) {
+      expect(byName(mem, name).attributes["saef.co2e_g"]).toBeCloseTo(one, 12);
+    }
+    expect(byName(mem, "some_future_op").attributes["saef.co2e_g"]).toBeCloseTo(fallback, 12);
+  });
+
   it("subtracts cache reads from the input count, or treats it as uncached when the span says so", () => {
     const attrs = { "gen_ai.request.model": "claude-sonnet-4-5", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 40, "gen_ai.usage.cache_read.input_tokens": 300, "gen_ai.usage.cache_creation.input_tokens": 50 };
     expect(usageFromAttributes(attrs)).toEqual({ model: "claude-sonnet-4-5", inputTokens: 0, cachedInputTokens: 100, outputTokens: 40 });
@@ -118,7 +133,7 @@ describe("SaefSpanExporter", () => {
     expect(t.inputTokens).toBe(150 + 200);
     expect(t.cachedInputTokens).toBe(300 + 300);
     expect(byName(mem, "anthropic raw").attributes["saef.co2e_g"]).toBeCloseTo(
-      estimate({ model: "claude-sonnet-4-5", region: "eu-west-1", inputTokens: 150, cachedInputTokens: 300, outputTokens: 40 }).kgCo2e * 1000,
+      estimate({ model: "claude-sonnet-4-5", region: "eu-west-1", inputTokens: 150, cachedInputTokens: 300, outputTokens: 40, requests: 1 }).kgCo2e * 1000,
       12,
     );
   });

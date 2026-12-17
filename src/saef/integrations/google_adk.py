@@ -127,4 +127,4 @@ class SaefPlugin(BasePlugin):
         if not isinstance(model, str) or not model:
             self._tracker.skip()
             return
-        self._tracker.record(model, inp, out, cached)
+        self._tracker.record(model, inp, out, cached, requests=1)
