@@ -116,7 +116,7 @@ energy 0.099 Wh
 water  0.147 mL
 ```
 
-More runnable scripts (OpenAI and Anthropic responses, the LiteLLM callback, a CSV of calls, region and model comparison) are in [examples/carbon_per_llm_call](examples/carbon_per_llm_call).
+More runnable scripts (OpenAI and Anthropic responses, the LiteLLM callback, a CSV of calls, region and model comparison) are in [examples/carbon_per_llm_call](examples/carbon_per_llm_call). Two further folders take a whole feature rather than one call: an SCI for AI consumer-boundary score per functional unit, with the billed-to-effective token conversion written out, in [examples/sci_for_ai_score](examples/sci_for_ai_score), and the cost and estimated footprint of embedding a corpus plus its monthly queries, with prices passed in as arguments, in [examples/embedding_a_corpus](examples/embedding_a_corpus).
 
 ## Integrations
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `examples/sci_for_ai_score/`: an SCI for AI consumer-boundary score for an LLM feature, per million billed tokens, per request and per agent workflow, split into the terms the package returns, with the model class and the region as arguments and the billed-to-effective token conversion printed. Added `examples/embedding_a_corpus/`: the cost and the estimated energy and CO2e of a one-off corpus embedding plus its monthly queries, with the list prices passed in as arguments, since the package publishes factors and no prices. Both outputs are pinned in `tests/test_examples.py` and repeated in the folder READMEs.
+
 ## 3.15.0 (dataset SAEF v3.8.3, DOI 10.5281/zenodo.25235660)
 
 - SAEF dataset v3.8.3 (2026-12-15, DOI 10.5281/zenodo.25235660), from v3.8.0. Only the model mapping changes: 680 to 810 rows, all 130 added after the existing ones. v3.8.1 adds AWS CUR, Cost Explorer and Azure billing spellings (`Claude3.5Sonnet`, `novalite`), v3.8.2 the meter names of the Azure Retail Prices API, v3.8.3 the GreenPT, bare Gemma 4 and Holo2 ids. Of the 127 new text spellings without a wildcard, 93 used to take class C and now take A (65) or B (28), so their estimates drop; `command-rplus` rises from B to C, `gemma-7b` style ids fall from B to A, and the rest keep their class. Some ids that already matched a row move too, through the new wildcard rows: Azure meter spellings `gpt-4o-rt-*` go from text class B to realtime RT-B, `gpt-4o-aud-*` from text B to out of scope (no estimate), `gpt-4o-tcrb` and `gpt-4o-trscb` to speech-to-text, `gpt-realtime-*-mini` from RT-B to RT-A, `mai-image-*-flash` from D-large to D-small, and glued `luna` and `terra` GPT-5 and GPT-6 meters and `Grok-3 Mini` from C to A. No factor, grid or region value changes. `DATASET_VERSION_DOI` in the JavaScript package reads the v3.8.3 version DOI.
